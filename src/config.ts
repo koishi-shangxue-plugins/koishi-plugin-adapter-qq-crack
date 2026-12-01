@@ -26,6 +26,7 @@ export interface BaseConfig extends QQ.Options
 {
   intents?: number;
   retryWhen: number[];
+  retryExpiredReplyAsActive: boolean;
   manualAcknowledge: boolean;
   loggerinfo: boolean;
   /** 按会话类型启用流式纯文本消息 */
@@ -121,6 +122,7 @@ export const Config: Schema<Config> = Schema.intersect([
     type: Schema.union(['public', 'private'] as const).description('机器人类型。').default('private'),
     intents: Schema.bitset(QQ.Intents).description('需要订阅的机器人事件。').default(defaultIntents),
     retryWhen: Schema.array(Number).description('发送消息遇到平台错误码时重试。').default([]),
+    retryExpiredReplyAsActive: Schema.boolean().default(false).description('群聊和私聊被动回复过期时，尝试主动发送一次。需要主动消息权限。'),
     protocol: Schema.union(['websocket', 'webhook']).description('选择要使用的协议。').default('websocket'),
   }),
   Schema.union([

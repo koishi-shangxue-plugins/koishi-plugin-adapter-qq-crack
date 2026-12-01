@@ -6,12 +6,11 @@ import { logDebug } from './logger';
 import { extractMarkdownText, parseQQMarkdownElement, QQMarkdownRequest } from './markdown';
 import { applyAutoStream, clearAutoStream, updateAutoStream } from './stream';
 import { fromPrivateChannelId, isPrivateChannelId } from './channel';
-import { registerMessageReference, resolveMessageReference } from './reference';
 import { parseQQArkElement } from './ark';
 import { parseQQCardElement } from './card';
 import { chunkedUpload } from './chunked-upload';
 import { buildSendMessage } from './send-result';
-import { renderMarkdownImages } from './markdown-image';
+import { type MarkdownUpload, releaseMarkdownUploads, renderMarkdownImages } from './markdown-image';
 
 export const escapeMarkdown = (val: string) =>
   val
@@ -124,7 +123,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
     if (this.reference && !data.message_reference)
     {
       data.message_reference = {
-        message_id: resolveMessageReference(this.reference),
+        message_id: this.bot.getQuoteReference(this.channelId, this.reference) ?? this.reference,
       };
     }
     if (msg_id) data.msg_id = msg_id;
@@ -291,7 +290,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
      */
     if (r?.id)
     {
-      registerMessageReference(r.id, r.ext_info?.ref_idx);
+      this.bot.messageReferences.register(this.channelId, r.id, r.ext_info?.ref_idx);
       updateAutoStream(this.options.session, data, r.id);
       const message = buildSendMessage(
         this.bot,
@@ -300,7 +299,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
         this.channelId,
         this.session.guildId,
         isDirect,
-        this.reference,
+        this.reference && data.message_reference?.message_id,
       );
       session.event.message = message;
       session.event._data = r;
@@ -323,9 +322,11 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
           this.channelId,
           this.session.guildId,
           isDirect,
-          this.reference,
+          this.reference && data.message_reference?.message_id,
         );
         session.event.message = message;
+        session.event._data = { response: r, audit: auditData };
+        this.bot.messageReferences.register(this.channelId, auditData.message_id, r.ext_info?.ref_idx);
         session.messageId = auditData.message_id;
         session.timestamp = new Date(auditData.create_time || auditData.audit_time).valueOf();
         session.app.emit(session, 'send', session);
@@ -589,6 +590,19 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
   private retry = false;
   private reference: string;
 
+  private readonly markdownUploads: MarkdownUpload[] = [];
+
+  async send(content: h.Fragment)
+  {
+    try
+    {
+      return await super.send(content);
+    } finally
+    {
+      if (this.markdownUploads.length) await releaseMarkdownUploads(this.bot, this.markdownUploads);
+    }
+  }
+
   // 先图后文
   async flush()
   {
@@ -622,7 +636,7 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
     if (this.reference && !data.message_reference)
     {
       data.message_reference = {
-        message_id: resolveMessageReference(this.reference),
+        message_id: this.bot.getQuoteReference(this.channelId, this.reference) ?? this.reference,
       };
     }
     // 主动发送时可能没有 isDirect，需要同时根据 private: 频道 ID 判断。
@@ -695,7 +709,7 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
         const resp = await sendRequest(data);
         if (resp.id && !resp.audit_id)
         {
-          registerMessageReference(resp.id, resp.ext_info?.ref_idx);
+          this.bot.messageReferences.register(this.channelId, resp.id, resp.ext_info?.ref_idx);
           updateAutoStream(this.options.session, data, resp.id);
           const message = buildSendMessage(
             this.bot,
@@ -704,7 +718,7 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
             this.session.channelId,
             this.session.guildId,
             isDirect,
-            this.reference,
+            this.reference && data.message_reference?.message_id,
           );
           session.event.message = message;
           session.event._data = resp;
@@ -729,9 +743,14 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
               this.session.channelId,
               this.session.guildId,
               isDirect,
-              this.reference,
+              this.reference && data.message_reference?.message_id,
             );
             session.event.message = message;
+            session.event._data = { response: resp, audit: auditData };
+            this.bot.messageReferences.register(this.channelId, auditData.message_id, resp.ext_info?.ref_idx);
+            session.timestamp = message.timestamp;
+            session.channelId = this.session.channelId;
+            session.guildId = this.session.guildId;
             session.messageId = auditData.message_id;
             session.app.emit(session, 'send', session);
             this.results.push(session.event.message);
@@ -751,19 +770,18 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
           this.retry = true;
           return send();
         }
-        // A refused passive reply can be retried once as an active message.
-        if (!this.retry && (data.msg_id || data.event_id))
+        if (!this.retry && code !== undefined && this.bot.config.retryWhen.includes(code))
+        {
+          this.bot.logger.warn('%s retry message sending, code=%d', this.session.cid, code);
+          this.retry = true;
+          return send();
+        }
+        if (!this.retry && this.bot.config.retryExpiredReplyAsActive && code === 40034005 && data.msg_id)
         {
           this.bot.logger.warn('%s passive send refused (code=%s), retry as active', this.session.cid, code);
           delete data.msg_id;
           delete data.msg_seq;
           delete data.event_id;
-          this.retry = true;
-          return send();
-        }
-        if (!this.retry && code !== undefined && this.bot.config.retryWhen.includes(code))
-        {
-          this.bot.logger.warn('%s retry message sending, code=%d', this.session.cid, code);
           this.retry = true;
           return send();
         }
@@ -993,7 +1011,7 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
 
     if (type === 'markdown')
     {
-      const content = await renderMarkdownImages(this.bot, children);
+      const content = await renderMarkdownImages(this.bot, children, this.markdownUploads);
       if (await this.renderMarkdownDataImages(content)) return;
       this.appendMarkdown(content);
       return;

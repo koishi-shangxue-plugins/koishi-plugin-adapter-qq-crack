@@ -8,6 +8,7 @@ import { decodeGroupChannel, decodeGroupGuild, decodeUser } from '../utils';
 import { MenuManager } from '../menu';
 import * as AdapterConfig from '../config';
 import * as QQ from '../types';
+import { MessageReferenceCache } from '../reference';
 import { fromPrivateChannelId, isPrivateChannelId, toPrivateChannelId } from '../channel';
 
 interface JoinRequestCache
@@ -35,6 +36,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
 
   public guildBot: QQGuildBot<C>;
   public selfOpenid?: string;
+  readonly messageReferences = new MessageReferenceCache();
 
   internal: GroupInternal;
   http: HTTP;
@@ -44,6 +46,12 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
   private menuManager?: MenuManager;
   private menuSyncStarted = false;
   private joinRequestMap = new Map<string, JoinRequestCache>();
+
+  /** 获取本次会话缓存的 QQ 引用标识，供插件在发送后保存。 */
+  getQuoteReference(channelId: string, messageId: string): string | undefined
+  {
+    return this.messageReferences.get(channelId, messageId);
+  }
 
   constructor(ctx: C, config: T)
   {

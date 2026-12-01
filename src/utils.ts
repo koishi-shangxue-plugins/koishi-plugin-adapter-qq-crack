@@ -8,8 +8,6 @@ import
   extractQuotedReferenceFromExt,
   extractReferenceFromExt,
   isReferenceId,
-  registerMessageReference,
-  resolveMessageIdByReference,
 } from './reference';
 
 export const decodeGuild = (guild: QQ.Guild): Universal.Guild => ({
@@ -227,12 +225,13 @@ export async function decodeGroupMessage(
 )
 {
   message.id = data.id;
-  registerMessageReference(data.id, data.message_scene?.ext?.map(extractReferenceFromExt).find(Boolean));
+  const groupId = data.group_openid || data.group_id;
+  const channelId = groupId || toPrivateChannelId(data.author.id);
+  bot.messageReferences.register(channelId, data.id, data.message_scene?.ext?.map(extractReferenceFromExt).find(Boolean));
   message.elements = [];
   const quotedReferenceId = data.message_scene?.ext?.map(extractQuotedReferenceFromExt).find(Boolean);
-  const quotedMessageId = resolveMessageIdByReference(quotedReferenceId) ?? quotedReferenceId;
+  const quotedMessageId = bot.messageReferences.resolveMessageId(channelId, quotedReferenceId) ?? quotedReferenceId;
   const quotedContent = extractQuotedContent(data);
-  const groupId = data.group_openid || data.group_id;
   if (quotedMessageId || quotedContent)
   {
     // A REFIDX can still be used for an outgoing quote after the local ID mapping expires.

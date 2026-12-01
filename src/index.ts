@@ -1,6 +1,7 @@
 import { Context, Session, Universal } from 'koishi';
 import * as QQ from './types';
 import { QQBot } from './bot';
+import { defineMaterialTable } from './markdown-image';
 import { GroupInternal, GuildInternal } from './internal';
 
 export { QQ };
@@ -19,6 +20,7 @@ export const Config = QQBot.Config;
 
 export function apply(ctx: Context, config: QQBot.Config)
 {
+  defineMaterialTable(ctx);
   return new QQBot(ctx, config);
 }
 

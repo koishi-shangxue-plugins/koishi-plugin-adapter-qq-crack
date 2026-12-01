@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { imageSize } from 'image-size';
-import { h } from 'koishi';
+import { Context, h } from 'koishi';
 import type { QQBot } from './bot';
 import { extractMarkdownText } from './markdown';
 
@@ -13,6 +13,34 @@ const IMAGE_TYPES: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
 };
+
+interface ManagedMaterial
+{
+  owner: string;
+  imageId: string;
+  createdAt: Date;
+}
+
+declare module 'koishi' {
+  interface Tables
+  {
+    qq_crack_material: ManagedMaterial;
+  }
+}
+
+export function defineMaterialTable(ctx: Context)
+{
+  ctx.model.extend('qq_crack_material', {
+    owner: 'string',
+    imageId: 'string',
+    createdAt: 'timestamp',
+  }, { primary: ['owner', 'imageId'] });
+}
+
+function materialOwner(bot: QQBot)
+{
+  return bot.config.id + (bot.config.sandbox ? ':sandbox' : ':public');
+}
 
 // Keep quota recovery serialized across concurrent sends by the same bot.
 const pendingUploads = new WeakMap<QQBot, Promise<void>>();
@@ -41,43 +69,37 @@ async function uploadMaterial(bot: QQBot, bytes: Buffer, contentType: string, fi
   const md5 = put.headers.get('etag')?.replace(/"/g, '');
   if (!md5) throw new Error('QQ image upload returned no COS ETag');
 
-  const { url } = await bot.http.post<{ url: string; }>(`${MATERIAL_PATH}/complete`, { upload_id, md5 });
+  const { image_id, url } = await bot.http.post<{ image_id: string; url: string; }>(`${MATERIAL_PATH}/complete`, { upload_id, md5 });
   if (!/^qqbot-media:\/\/image\/v1\/[^\s()[\]<>]+$/.test(url))
   {
     throw new Error('QQ image upload returned an invalid material reference');
   }
-  return url;
+  return { url, imageId: image_id, createdAt: new Date() };
 }
 
 async function deleteOldestMaterial(bot: QQBot)
 {
-  interface MaterialPage
+  const owner = materialOwner(bot);
+  const database = bot.ctx.database;
+  const materials = await database.select('qq_crack_material', { owner }).orderBy('createdAt').execute();
+  for (const { imageId } of materials)
   {
-    images?: { image_id: string; created_at: string | number; }[];
-    next_cursor?: string;
-  }
-
-  let oldest: { id: string; createdAt: number; } | undefined;
-  let cursor: string | undefined;
-  do
-  {
-    const page: MaterialPage = await bot.http.get(MATERIAL_PATH, {
-      params: cursor ? { cursor } : undefined,
-    });
-    for (const image of page.images ?? [])
+    try
     {
-      const createdAt = Number(image.created_at);
-      if (!oldest || createdAt < oldest.createdAt)
-      {
-        oldest = { id: image.image_id, createdAt };
-      }
+      await bot.http.delete(MATERIAL_PATH + '/' + encodeURIComponent(imageId) + '/delete');
+    } catch (error)
+    {
+      if (!bot.http.isError(error)) throw error;
+      const data = error.response?.data;
+      const code = Number(data?.err_code ?? data?.code);
+      if (code !== 40035008 && code !== 40035009) throw error;
+      await database.remove('qq_crack_material', { owner, imageId });
+      continue;
     }
-    cursor = page.next_cursor;
-  } while (cursor);
-
-  if (!oldest) throw new Error('QQ image material library is full but returned no images');
-  // QQ copies the image at send time, so reclaiming it preserves sent messages.
-  await bot.http.delete(`${MATERIAL_PATH}/${encodeURIComponent(oldest.id)}/delete`);
+    await database.remove('qq_crack_material', { owner, imageId });
+    return true;
+  }
+  return false;
 }
 
 async function uploadMarkdownImage(bot: QQBot, src: string)
@@ -107,23 +129,55 @@ async function uploadMarkdownImage(bot: QQBot, src: string)
       if (!bot.http.isError(error)) throw error;
       const data = error.response?.data;
       if (String(data?.code ?? data?.err_code) !== MATERIAL_QUOTA_FULL) throw error;
-      await deleteOldestMaterial(bot);
+      if (!await deleteOldestMaterial(bot)) throw error;
       return uploadMaterial(bot, bytes, contentType, `image.${image.type}`);
     }
   });
   pendingUploads.set(bot, upload.then(() => {}, () => {}));
-  return { url: await upload, width, height };
+  return { ...await upload, width, height };
 }
 
-export async function renderMarkdownImages(bot: QQBot, children: h[])
+export type MarkdownUpload = ReturnType<typeof uploadMarkdownImage>;
+
+// Keep uploaded images out of the recycling pool until their encoder finishes sending.
+export async function releaseMarkdownUploads(bot: QQBot, uploads: MarkdownUpload[])
 {
-  const images = new Map<string, ReturnType<typeof uploadMarkdownImage>>();
+  const owner = materialOwner(bot);
+  const records: ManagedMaterial[] = [];
+  for (const result of await Promise.allSettled(uploads))
+  {
+    if (result.status !== 'fulfilled' || !result.value.imageId) continue;
+    const { imageId, createdAt } = result.value;
+    records.push({ owner, imageId, createdAt });
+  }
+  if (!records.length) return;
+
+  try
+  {
+    await bot.ctx.database.upsert('qq_crack_material', records);
+    const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    await bot.ctx.database.remove('qq_crack_material', { owner, createdAt: { $lt: cutoff } });
+  } catch (error)
+  {
+    // A ledger failure must not turn a delivered message into a failed send.
+    bot.logger.warn('记录可回收的 QQ Markdown 素材失败：%s', error);
+  }
+}
+
+export async function renderMarkdownImages(bot: QQBot, children: h[], uploads: MarkdownUpload[])
+{
+  const images = new Map<string, MarkdownUpload>();
   const rendered = await h.transformAsync(children, async (element) =>
   {
     if (element.type !== 'img' && element.type !== 'image') return true;
     const src = element.attrs.src || element.attrs.url;
     if (typeof src !== 'string' || !/^data:image\//i.test(src)) return true;
-    if (!images.has(src)) images.set(src, uploadMarkdownImage(bot, src));
+    if (!images.has(src))
+    {
+      const upload = uploadMarkdownImage(bot, src);
+      uploads.push(upload);
+      images.set(src, upload);
+    }
     const { url, width, height } = await images.get(src);
     const alt = String(element.attrs.alt ?? '').replace(/[#[\]\\\r\n]/g, '').trim() || '图片';
     // QQ renders only the alt text when dimensions are omitted.

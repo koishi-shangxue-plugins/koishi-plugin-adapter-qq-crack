@@ -1,5 +1,4 @@
 import { Bot, h, Universal } from 'koishi';
-import { resolveMessageReference } from './reference';
 
 export interface SendResponseLike
 {
@@ -46,7 +45,7 @@ export function buildSendMessage(
     elements: content ? [h.text(content)] : [],
     ...(reference ? {
       quote: {
-        id: resolveMessageReference(reference),
+        id: reference,
       },
     } : {}),
   };

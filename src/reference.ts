@@ -1,5 +1,6 @@
 interface ReferenceEntry
 {
+  channelId: string;
   messageId: string;
   referenceId: string;
   createdAt: number;
@@ -7,72 +8,51 @@ interface ReferenceEntry
 
 const REFERENCE_CACHE_LIMIT = 2048;
 const REFERENCE_CACHE_TTL = 2 * 60 * 1000;
-const referenceEntries: ReferenceEntry[] = [];
-const referenceMap = new Map<string, string>();
 
 export function isReferenceId(messageId: string)
 {
   return messageId.startsWith('REFIDX_');
 }
 
-function trimReferenceCache()
+export class MessageReferenceCache
 {
-  const now = Date.now();
-  while (referenceEntries.length && now - referenceEntries[0].createdAt > REFERENCE_CACHE_TTL)
+  private entries = new Map<string, ReferenceEntry>();
+
+  private trim()
   {
-    const removed = referenceEntries.shift();
-    if (!removed) break;
-    if (referenceMap.get(removed.messageId) === removed.referenceId)
+    const cutoff = Date.now() - REFERENCE_CACHE_TTL;
+    for (const [key, entry] of this.entries)
     {
-      referenceMap.delete(removed.messageId);
+      if (entry.createdAt >= cutoff && this.entries.size <= REFERENCE_CACHE_LIMIT) break;
+      this.entries.delete(key);
     }
   }
-  while (referenceEntries.length > REFERENCE_CACHE_LIMIT)
+
+  register(channelId: string, messageId?: string, referenceId?: string)
   {
-    const removed = referenceEntries.shift();
-    if (!removed) break;
-    if (referenceMap.get(removed.messageId) === removed.referenceId)
+    if (!channelId || !messageId || !referenceId || isReferenceId(messageId)) return;
+    const key = JSON.stringify([channelId, messageId]);
+    this.entries.delete(key);
+    this.entries.set(key, { channelId, messageId, referenceId, createdAt: Date.now() });
+    this.trim();
+  }
+
+  get(channelId: string, messageId: string): string | undefined
+  {
+    this.trim();
+    return this.entries.get(JSON.stringify([channelId, messageId]))?.referenceId;
+  }
+
+  resolveMessageId(channelId: string, referenceId?: string)
+  {
+    if (!referenceId || !isReferenceId(referenceId)) return referenceId;
+    this.trim();
+    let messageId: string | undefined;
+    for (const entry of this.entries.values())
     {
-      referenceMap.delete(removed.messageId);
+      if (entry.channelId === channelId && entry.referenceId === referenceId) messageId = entry.messageId;
     }
-  }
-}
-
-export function registerMessageReference(messageId: string | undefined, referenceId: string | undefined)
-{
-  trimReferenceCache();
-  if (!messageId || !referenceId) return;
-  if (isReferenceId(messageId))
-  {
-    referenceMap.set(messageId, messageId);
-    return;
-  }
-  referenceMap.set(messageId, referenceId);
-  referenceEntries.push({
-    messageId,
-    referenceId,
-    createdAt: Date.now(),
-  });
-  trimReferenceCache();
-}
-
-export function resolveMessageReference(messageId: string | undefined)
-{
-  trimReferenceCache();
-  if (!messageId) return messageId;
-  if (isReferenceId(messageId)) return messageId;
-  return referenceMap.get(messageId) || messageId;
-}
-
-export function resolveMessageIdByReference(referenceId: string | undefined)
-{
-  trimReferenceCache();
-  if (!referenceId) return;
-  if (!isReferenceId(referenceId)) return referenceId;
-  for (let i = referenceEntries.length - 1; i >= 0; i--)
-  {
-    const entry = referenceEntries[i];
-    if (entry.referenceId === referenceId) return entry.messageId;
+    return messageId;
   }
 }
 
