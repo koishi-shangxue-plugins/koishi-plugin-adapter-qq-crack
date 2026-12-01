@@ -1,4 +1,5 @@
 import { Bot, Dict, HTTP, makeArray } from 'koishi';
+import type { MessageReferenceCache } from '../reference';
 import { logDebug } from '../logger';
 
 interface AuthorizationBot extends Bot
@@ -24,7 +25,13 @@ function getAuthorizationHost(bot: Bot)
 
 export class Internal
 {
-  constructor(private bot: Bot, private http: () => HTTP) { }
+  constructor(private bot: Bot & { readonly messageReferences: MessageReferenceCache }, private http: () => HTTP) { }
+
+  /** 获取本次会话缓存的 QQ 引用标识，供插件在发送后保存。 */
+  getQuoteReference(channelId: string, messageId: string): string | undefined
+  {
+    return this.bot.messageReferences.get(channelId, messageId);
+  }
 
   getBot(): Bot
   {

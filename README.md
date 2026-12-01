@@ -132,7 +132,7 @@ await session.send(h('markdown', [
 ]))
 ```
 
-素材接口支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。QQ 返回素材配额已满时，适配器仅回收自己上传、且已结束发送流程的临时素材，优先回收最早的一张。归属记录保存在 Koishi 数据库中。没有可回收记录时，上传返回原配额错误。QQ 会转存已发送消息中的图片。
+素材接口支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。QQ 返回素材配额已满时，适配器仅回收自己上传、且已结束发送流程的临时素材，优先回收最早的一张。每个机器人仅在内存中记录最近上传的 100 个已结束发送流程的素材 ID。重启后记录清空，配额已满且没有可回收记录时，上传返回原配额错误。QQ 会转存已发送消息中的图片。
 
 #### 发送后引用菜单
 
@@ -142,7 +142,7 @@ if (!menuId) return
 await session.send([h.quote(menuId), h.text('请引用菜单图，发送对应的序号。')])
 ```
 
-QQ 适配器的 `bot.getQuoteReference(channelId, messageId)` 可在发送后同步查询 QQ 引用标识。需要长期识别菜单的插件应立即保存返回值和普通消息 ID，用户回复时用 `session.quote?.id` 匹配两者。缓存按机器人和会话隔离，有效期 2 分钟，每个机器人最多保存 2048 条。缺少映射时返回 `undefined`。
+QQ 适配器的 `bot.internal.getQuoteReference(channelId, messageId)` 可在发送后同步查询 QQ 引用标识。需要长期识别菜单的插件应立即保存返回值和普通消息 ID，用户回复时用 `session.quote?.id` 匹配两者。缓存按机器人和会话隔离，有效期 2 分钟，每个机器人最多保存 2048 条。缺少映射时返回 `undefined`。
 
 普通发送的 `send` 事件在 `session.event._data` 中提供 QQ 原始发送回执。需要审核的消息通过后，该字段为 `{ response, audit }`，分别保留初始回执和审核通过事件。
 

@@ -123,7 +123,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
     if (this.reference && !data.message_reference)
     {
       data.message_reference = {
-        message_id: this.bot.getQuoteReference(this.channelId, this.reference) ?? this.reference,
+        message_id: this.bot.internal.getQuoteReference(this.channelId, this.reference) ?? this.reference,
       };
     }
     if (msg_id) data.msg_id = msg_id;
@@ -636,7 +636,7 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
     if (this.reference && !data.message_reference)
     {
       data.message_reference = {
-        message_id: this.bot.getQuoteReference(this.channelId, this.reference) ?? this.reference,
+        message_id: this.bot.internal.getQuoteReference(this.channelId, this.reference) ?? this.reference,
       };
     }
     // 主动发送时可能没有 isDirect，需要同时根据 private: 频道 ID 判断。

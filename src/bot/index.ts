@@ -47,12 +47,6 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
   private menuSyncStarted = false;
   private joinRequestMap = new Map<string, JoinRequestCache>();
 
-  /** 获取本次会话缓存的 QQ 引用标识，供插件在发送后保存。 */
-  getQuoteReference(channelId: string, messageId: string): string | undefined
-  {
-    return this.messageReferences.get(channelId, messageId);
-  }
-
   constructor(ctx: C, config: T)
   {
     super(ctx, config, 'qq');

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { imageSize } from 'image-size';
-import { Context, h } from 'koishi';
+import { h } from 'koishi';
 import type { QQBot } from './bot';
 import { extractMarkdownText } from './markdown';
 
@@ -14,32 +14,13 @@ const IMAGE_TYPES: Record<string, string> = {
   webp: 'image/webp',
 };
 
-interface ManagedMaterial
-{
-  owner: string;
-  imageId: string;
-  createdAt: Date;
-}
+// QQ's default material quota is 100 images per bot.
+const MATERIAL_CACHE_LIMIT = 100;
+const recyclableMaterials = new WeakMap<QQBot, Map<string, number>>();
 
-declare module 'koishi' {
-  interface Tables
-  {
-    qq_crack_material: ManagedMaterial;
-  }
-}
-
-export function defineMaterialTable(ctx: Context)
+function oldestFirst(materials: Map<string, number>)
 {
-  ctx.model.extend('qq_crack_material', {
-    owner: 'string',
-    imageId: 'string',
-    createdAt: 'timestamp',
-  }, { primary: ['owner', 'imageId'] });
-}
-
-function materialOwner(bot: QQBot)
-{
-  return bot.config.id + (bot.config.sandbox ? ':sandbox' : ':public');
+  return [...materials].sort((a, b) => a[1] - b[1]);
 }
 
 // Keep quota recovery serialized across concurrent sends by the same bot.
@@ -74,15 +55,14 @@ async function uploadMaterial(bot: QQBot, bytes: Buffer, contentType: string, fi
   {
     throw new Error('QQ image upload returned an invalid material reference');
   }
-  return { url, imageId: image_id, createdAt: new Date() };
+  return { url, imageId: image_id, createdAt: Date.now() };
 }
 
 async function deleteOldestMaterial(bot: QQBot)
 {
-  const owner = materialOwner(bot);
-  const database = bot.ctx.database;
-  const materials = await database.select('qq_crack_material', { owner }).orderBy('createdAt').execute();
-  for (const { imageId } of materials)
+  const materials = recyclableMaterials.get(bot);
+  if (!materials) return false;
+  for (const [imageId] of oldestFirst(materials))
   {
     try
     {
@@ -93,10 +73,10 @@ async function deleteOldestMaterial(bot: QQBot)
       const data = error.response?.data;
       const code = Number(data?.err_code ?? data?.code);
       if (code !== 40035008 && code !== 40035009) throw error;
-      await database.remove('qq_crack_material', { owner, imageId });
+      materials.delete(imageId);
       continue;
     }
-    await database.remove('qq_crack_material', { owner, imageId });
+    materials.delete(imageId);
     return true;
   }
   return false;
@@ -142,25 +122,23 @@ export type MarkdownUpload = ReturnType<typeof uploadMarkdownImage>;
 // Keep uploaded images out of the recycling pool until their encoder finishes sending.
 export async function releaseMarkdownUploads(bot: QQBot, uploads: MarkdownUpload[])
 {
-  const owner = materialOwner(bot);
-  const records: ManagedMaterial[] = [];
-  for (const result of await Promise.allSettled(uploads))
+  const results = await Promise.allSettled(uploads);
+  let materials = recyclableMaterials.get(bot);
+  if (!materials)
+  {
+    materials = new Map();
+    recyclableMaterials.set(bot, materials);
+  }
+  for (const result of results)
   {
     if (result.status !== 'fulfilled' || !result.value.imageId) continue;
     const { imageId, createdAt } = result.value;
-    records.push({ owner, imageId, createdAt });
+    materials.set(imageId, createdAt);
   }
-  if (!records.length) return;
-
-  try
+  if (materials.size > MATERIAL_CACHE_LIMIT)
   {
-    await bot.ctx.database.upsert('qq_crack_material', records);
-    const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-    await bot.ctx.database.remove('qq_crack_material', { owner, createdAt: { $lt: cutoff } });
-  } catch (error)
-  {
-    // A ledger failure must not turn a delivered message into a failed send.
-    bot.logger.warn('记录可回收的 QQ Markdown 素材失败：%s', error);
+    const excess = oldestFirst(materials).slice(0, materials.size - MATERIAL_CACHE_LIMIT);
+    for (const [imageId] of excess) materials.delete(imageId);
   }
 }
 
