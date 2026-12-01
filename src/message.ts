@@ -748,6 +748,16 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
           this.retry = true;
           return send();
         }
+        // A refused passive reply can be retried once as an active message.
+        if (!this.retry && (data.msg_id || data.event_id))
+        {
+          this.bot.logger.warn('%s passive send refused (code=%s), retry as active', this.session.cid, code);
+          delete data.msg_id;
+          delete data.msg_seq;
+          delete data.event_id;
+          this.retry = true;
+          return send();
+        }
         if (!this.retry && code !== undefined && this.bot.config.retryWhen.includes(code))
         {
           this.bot.logger.warn('%s retry message sending, code=%d', this.session.cid, code);
