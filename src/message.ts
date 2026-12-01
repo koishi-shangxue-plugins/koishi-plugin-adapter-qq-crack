@@ -302,6 +302,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
         this.reference,
       );
       session.event.message = message;
+      session.event._data = r;
       session.messageId = r.id;
       session.timestamp = r.timestamp ? new Date(r.timestamp).valueOf() : Date.now();
       session.app.emit(session, 'send', session);
@@ -705,6 +706,7 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
             this.reference,
           );
           session.event.message = message;
+          session.event._data = resp;
           session.messageId = resp.id;
           session.timestamp = new Date(resp.timestamp).valueOf();
           session.channelId = this.session.channelId;
