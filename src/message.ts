@@ -11,6 +11,7 @@ import { parseQQArkElement } from './ark';
 import { parseQQCardElement } from './card';
 import { chunkedUpload } from './chunked-upload';
 import { buildSendMessage } from './send-result';
+import { renderMarkdownImages } from './markdown-image';
 
 export const escapeMarkdown = (val: string) =>
   val
@@ -980,7 +981,7 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
 
     if (type === 'markdown')
     {
-      const content = extractMarkdownText(children);
+      const content = await renderMarkdownImages(this.bot, children);
       if (await this.renderMarkdownDataImages(content)) return;
       this.appendMarkdown(content);
       return;

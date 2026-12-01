@@ -120,3 +120,16 @@ https://ti.qq.com/new_open_qq/index.html?appid=64&url=mqqapi%3A%2F%2Fqqrobotaio%
     }
   })
 ```
+
+#### Markdown 内联图片
+
+在 QQ 群聊或私聊中，可以将含 base64 数据 URI 的图片元素放进 Markdown。适配器通过 [QQ 素材管理](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/material-management.html) 上传图片，并把带宽高的素材引用插入原位置。
+
+```ts
+await session.send(h('markdown', [
+  h.text('生成结果\n\n'),
+  h.image(dataUri),
+]))
+```
+
+素材接口支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。QQ 返回素材配额已满时，适配器删除上传时间最早的一张素材并重试。QQ 会转存已发送消息中的图片。

@@ -26,6 +26,9 @@
     "im",
     "chat"
   ],
+  "dependencies": {
+    "image-size": "^2.0.4"
+  },
   "devDependencies": {
     "@noble/ed25519": "^2.2.3",
     "koishi": "^4.18.9"
