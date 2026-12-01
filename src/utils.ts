@@ -7,6 +7,7 @@ import
 {
   extractQuotedReferenceFromExt,
   extractReferenceFromExt,
+  isReferenceId,
   registerMessageReference,
   resolveMessageIdByReference,
 } from './reference';
@@ -229,12 +230,13 @@ export async function decodeGroupMessage(
   registerMessageReference(data.id, data.message_scene?.ext?.map(extractReferenceFromExt).find(Boolean));
   message.elements = [];
   const quotedReferenceId = data.message_scene?.ext?.map(extractQuotedReferenceFromExt).find(Boolean);
-  const quotedMessageId = resolveMessageIdByReference(quotedReferenceId);
+  const quotedMessageId = resolveMessageIdByReference(quotedReferenceId) ?? quotedReferenceId;
   const quotedContent = extractQuotedContent(data);
   const groupId = data.group_openid || data.group_id;
   if (quotedMessageId || quotedContent)
   {
-    const quote: Partial<Universal.Message> = quotedMessageId && groupId && bot.getMessage
+    // A REFIDX can still be used for an outgoing quote after the local ID mapping expires.
+    const quote: Partial<Universal.Message> = quotedMessageId && !isReferenceId(quotedMessageId) && groupId && bot.getMessage
       ? await bot.getMessage(groupId, quotedMessageId).catch(() => ({ id: quotedMessageId }))
       : quotedMessageId
         ? { id: quotedMessageId }

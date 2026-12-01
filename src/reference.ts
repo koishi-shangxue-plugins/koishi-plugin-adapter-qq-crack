@@ -10,7 +10,7 @@ const REFERENCE_CACHE_TTL = 2 * 60 * 1000;
 const referenceEntries: ReferenceEntry[] = [];
 const referenceMap = new Map<string, string>();
 
-function isReferenceId(messageId: string)
+export function isReferenceId(messageId: string)
 {
   return messageId.startsWith('REFIDX_');
 }
