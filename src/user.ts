@@ -19,6 +19,29 @@ interface PendingUserNameWrite
 
 const userNameStores = new WeakMap<QQBot, UserNameStore>();
 
+function normalizeUserName(value: unknown, userId: string): string | undefined
+{
+  if (typeof value !== 'string') return;
+  const name = value.trim();
+  if (!name || name === userId) return;
+  return name;
+}
+
+function clearOpenIdAsName(session: Session, userId: string)
+{
+  const user = session.event.user;
+  if (user?.name?.trim() === userId) delete user.name;
+
+  const member = session.event.member;
+  if (member?.nick?.trim() === userId) delete member.nick;
+  if (member?.name?.trim() === userId) delete member.name;
+  if (member?.user?.name?.trim() === userId) delete member.user.name;
+
+  const author = (session.event as { author?: { name?: string; username?: string; }; }).author;
+  if (author?.name?.trim() === userId) delete author.name;
+  if (author?.username?.trim() === userId) delete author.username;
+}
+
 function ensureSessionUser(session: Session)
 {
   session.event.user ||= { id: session.userId };
@@ -56,7 +79,13 @@ class UserNameStore
       this.cache.delete(userId);
       return;
     }
-    return cached.name;
+    const name = normalizeUserName(cached.name, userId);
+    if (!name)
+    {
+      this.cache.delete(userId);
+      return;
+    }
+    return name;
   }
 
   private setCached(userId: string, name: string)
@@ -83,9 +112,10 @@ class UserNameStore
     const task = (async () =>
     {
       const user = await database.getUser(this.bot.platform, userId, ['name']);
-      if (!user?.name || this.disposed) return '';
-      this.setCached(userId, user.name);
-      return user.name;
+      const name = normalizeUserName(user?.name, userId);
+      if (!name || this.disposed) return '';
+      this.setCached(userId, name);
+      return name;
     })().finally(() =>
     {
       this.pendingReads.delete(userId);
@@ -97,8 +127,9 @@ class UserNameStore
 
   schedule(userId: string, name: string)
   {
-    name = name.trim();
-    if (!name || this.disposed || isSelfUser(this.bot, userId)) return;
+    const normalized = normalizeUserName(name, userId);
+    if (!normalized || this.disposed || isSelfUser(this.bot, userId)) return;
+    name = normalized;
 
     this.setCached(userId, name);
     const database = this.bot.ctx.get('database');
@@ -120,6 +151,9 @@ class UserNameStore
   private async persist(userId: string, name: string)
   {
     if (this.disposed) return;
+    const normalized = normalizeUserName(name, userId);
+    if (!normalized) return;
+    name = normalized;
 
     const database = this.bot.ctx.get('database');
     if (!database) return;
@@ -139,8 +173,9 @@ class UserNameStore
   async patchSession(session: Session)
   {
     if (!session.userId || isSelfUser(this.bot, session.userId)) return;
+    clearOpenIdAsName(session, session.userId);
 
-    const directName = session.event.user?.name?.trim();
+    const directName = normalizeUserName(session.event.user?.name, session.userId);
     if (directName)
     {
       ensureSessionUser(session).name = directName;
@@ -160,17 +195,18 @@ class UserNameStore
     if (userInfo)
     {
       const user = ensureSessionUser(session);
-      if (!user.name && userInfo.name) user.name = userInfo.name;
+      const resolvedName = normalizeUserName(userInfo.name, session.userId);
+      if (!user.name && resolvedName) user.name = resolvedName;
       if (!user.avatar && userInfo.avatar) user.avatar = userInfo.avatar;
       if (session.event.member?.user)
       {
-        if (!session.event.member.user.name && userInfo.name) session.event.member.user.name = userInfo.name;
+        if (!session.event.member.user.name && resolvedName) session.event.member.user.name = resolvedName;
         if (!session.event.member.user.avatar && userInfo.avatar) session.event.member.user.avatar = userInfo.avatar;
       }
-      if (user.name)
+      if (resolvedName)
       {
         const config = this.bot.config as BaseConfig;
-        if (!config.disableUserNamePersist) this.schedule(session.userId, user.name);
+        if (!config.disableUserNamePersist) this.schedule(session.userId, resolvedName);
         return;
       }
     }
