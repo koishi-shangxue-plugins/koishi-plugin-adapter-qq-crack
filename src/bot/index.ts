@@ -9,6 +9,15 @@ import { MenuManager } from '../menu';
 import * as AdapterConfig from '../config';
 import * as QQ from '../types';
 import { fromPrivateChannelId, isPrivateChannelId, toPrivateChannelId } from '../channel';
+import { logDebug } from '../logger';
+
+function normalizeUserName(value: unknown, userId: string): string | undefined
+{
+  if (typeof value !== 'string') return;
+  const name = value.trim();
+  if (!name || name === userId) return;
+  return name;
+}
 
 interface JoinRequestCache
 {
@@ -175,6 +184,28 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
   {
     const api = this.config.userInfoApi || 'https://oiapi.net/api/Openid';
     const appid = this.config.id;
+    const avatar = `https://q.qlogo.cn/qqapp/${appid}/${userId}/640`;
+
+    if (appid && userId && guildId && !isPrivateChannelId(guildId))
+    {
+      try
+      {
+        const member = await this.internal.getGroupMember(guildId, userId);
+        const name = normalizeUserName(member?.username, userId);
+        if (name)
+        {
+          return {
+            id: userId,
+            name,
+            avatar,
+          };
+        }
+      } catch (error)
+      {
+        logDebug(this, '[getUser] getGroupMember failed: %o', error);
+      }
+    }
+
     if (appid && userId)
     {
       try
@@ -187,10 +218,11 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
         });
         if (response?.code === 1 && response?.data)
         {
+          const name = normalizeUserName(response.data.nickname, userId);
           return {
             id: userId,
-            name: response.data.nickname || userId,
-            avatar: response.data.avatar || `https://q.qlogo.cn/qqapp/${appid}/${userId}/640`,
+            ...(name ? { name } : {}),
+            avatar: response.data.avatar || avatar,
           };
         }
       } catch (error)
@@ -200,8 +232,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     }
     return {
       id: userId,
-      name: userId,
-      avatar: `https://q.qlogo.cn/qqapp/${appid}/${userId}/640`,
+      avatar,
     };
   }
 
