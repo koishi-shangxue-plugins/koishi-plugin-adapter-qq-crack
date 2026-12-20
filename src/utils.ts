@@ -2,6 +2,7 @@ import { Bot, Context, h, Session, Universal } from 'koishi';
 import * as QQ from './types';
 import { QQBot } from './bot';
 import { patchSessionUserName, scheduleUserNameUpdate } from './user';
+import { logDebug } from './logger';
 import { toPrivateChannelId } from './channel';
 import
 {
@@ -399,6 +400,7 @@ export function setupReaction(session: Session, data: QQ.MessageReaction)
 
 export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, input: QQ.DispatchPayload)
 {
+  const startTime = Date.now();
   let session = bot.session();
 
   if (!['GROUP_AT_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'GROUP_MEMBER_ADD', 'GROUP_MEMBER_UPDATE', 'GROUP_MEMBER_REMOVE',
@@ -429,6 +431,13 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     session.type = 'reaction-removed';
   } else if (input.t === 'CHANNEL_CREATE' || input.t === 'CHANNEL_UPDATE' || input.t === 'CHANNEL_DELETE')
   {
+    if (input.t === 'CHANNEL_DELETE')
+    {
+      bot.guildBot?.channelCache.delete(input.d.id);
+    } else
+    {
+      bot.guildBot?.channelCache.set(input.d.id, input.d);
+    }
     session.type = {
       CHANNEL_CREATE: 'channel-added',
       CHANNEL_UPDATE: 'channel-updated',
@@ -438,6 +447,13 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     session.event.channel = decodeChannel(input.d);
   } else if (input.t === 'GUILD_CREATE' || input.t === 'GUILD_UPDATE' || input.t === 'GUILD_DELETE')
   {
+    if (input.t === 'GUILD_DELETE')
+    {
+      bot.guildBot?.guildCache.delete(input.d.id);
+    } else
+    {
+      bot.guildBot?.guildCache.set(input.d.id, input.d);
+    }
     session.type = {
       GUILD_CREATE: 'guild-added',
       GUILD_UPDATE: 'guild-updated',
@@ -504,6 +520,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     session.operatorId = input.d.op_member_openid;
   } else if (input.t === 'GROUP_DEL_ROBOT')
   {
+    bot.groupInfoCache.delete(input.d.group_openid);
     session.type = 'guild-removed';
     session.timestamp = input.d.timestamp * 1000;
     session.guildId = input.d.group_openid;
@@ -602,5 +619,18 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     return;
   }
   await patchSessionUserName(bot, session);
+  if (session.type === 'message')
+  {
+    logDebug(
+      bot,
+      '[recv] event=%s cid=%s user=%s(%s) msgId=%s adapt=%dms',
+      input.t,
+      session.channelId || '-',
+      session.userId || '-',
+      session.event.user?.name || '-',
+      session.messageId || '-',
+      Date.now() - startTime,
+    );
+  }
   return session;
 }

@@ -5,6 +5,7 @@ import { GuildInternal } from '../internal';
 import { QQGuildMessageEncoder } from '../message';
 import * as QQ from '../types';
 import { isPrivateChannelId } from '../channel';
+import { TtlCache } from '../cache';
 
 export namespace QQGuildBot
 {
@@ -43,6 +44,8 @@ export class QQGuildBot<C extends Context = Context> extends Bot<C>
   hidden = true;
   public internal: GuildInternal;
   public http: HTTP;
+  readonly guildCache: TtlCache<QQ.Guild>;
+  readonly channelCache: TtlCache<QQ.Channel>;
   static MessageEncoder = QQGuildMessageEncoder;
 
   get messageReferences()
@@ -58,6 +61,23 @@ export class QQGuildBot<C extends Context = Context> extends Bot<C>
     this.platform = 'qqguild';
     this.internal = new GuildInternal(this, () => config.parent.http);
     this.http = config.parent.http;
+    this.guildCache = new TtlCache<QQ.Guild>(
+      'guild',
+      this,
+      () => this.parent.getCacheTtlMs(),
+      () => this.parent.shouldFetchCacheImmediately(),
+    );
+    this.channelCache = new TtlCache<QQ.Channel>(
+      'channel',
+      this,
+      () => this.parent.getCacheTtlMs(),
+      () => this.parent.shouldFetchCacheImmediately(),
+    );
+    ctx.on('dispose', () =>
+    {
+      this.guildCache.dispose();
+      this.channelCache.dispose();
+    });
   }
 
   get status()
@@ -85,6 +105,10 @@ export class QQGuildBot<C extends Context = Context> extends Bot<C>
       ...(next ? { after: next } : {}),
       limit,
     });
+    for (const guild of guilds)
+    {
+      this.guildCache.set(guild.id, guild);
+    }
     return {
       data: guilds.map(decodeGuild),
       next: guilds.length === limit ? guilds[guilds.length - 1].id : undefined,
@@ -94,7 +118,7 @@ export class QQGuildBot<C extends Context = Context> extends Bot<C>
   async getGuild(guildId: string)
   {
     if (isPrivateChannelId(guildId)) return this.parent.getGuild(guildId);
-    const guild = await this.internal.getGuild(guildId);
+    const guild = await this.guildCache.getOrLoad(guildId, () => this.internal.getGuild(guildId));
     return decodeGuild(guild);
   }
 
@@ -102,13 +126,17 @@ export class QQGuildBot<C extends Context = Context> extends Bot<C>
   {
     if (isPrivateChannelId(guildId)) return this.parent.getChannelList(guildId, next);
     const channels = await this.internal.getChannels(guildId);
+    for (const channel of channels)
+    {
+      this.channelCache.set(channel.id, channel);
+    }
     return { data: channels.map(decodeChannel) };
   }
 
   async getChannel(channelId: string): Promise<Universal.Channel>
   {
     if (isPrivateChannelId(channelId)) return this.parent.getChannel(channelId);
-    const channel = await this.internal.getChannel(channelId);
+    const channel = await this.channelCache.getOrLoad(channelId, () => this.internal.getChannel(channelId));
     return decodeChannel(channel);
   }
 
@@ -128,6 +156,7 @@ export class QQGuildBot<C extends Context = Context> extends Bot<C>
       private_user_ids: data.private_user_ids ?? [],
       application_id: data.application_id,
     });
+    this.channelCache.set(channel.id, channel);
     return decodeChannel(channel);
   }
 
@@ -135,19 +164,22 @@ export class QQGuildBot<C extends Context = Context> extends Bot<C>
   async updateChannel(channelId: string, data: GuildChannelUpdate): Promise<void>
   {
     assertGuildChannelId(channelId, 'updateChannel');
-    await this.internal.modifyChannel(channelId, {
+    const updated = await this.internal.modifyChannel(channelId, {
       name: data.name,
       position: data.position,
       parent_id: data.parentId,
       private_type: data.private_type,
       speak_permission: data.speak_permission,
     });
+    if (updated?.id) this.channelCache.set(updated.id, updated);
+    else this.channelCache.delete(channelId);
   }
 
   async deleteChannel(channelId: string): Promise<void>
   {
     assertGuildChannelId(channelId, 'deleteChannel');
     await this.internal.deleteChannel(channelId);
+    this.channelCache.delete(channelId);
   }
 
   /** 映射为频道全员禁言：QQ 没有子频道级禁言，enable 为 false 时传 '0' 解除 */

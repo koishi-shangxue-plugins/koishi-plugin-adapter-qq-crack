@@ -579,6 +579,12 @@ export namespace Message
       file_uuid: string;
       file_info: string;
       ttl: number;
+      id?: string;
+      timestamp?: string;
+      audit_id?: string;
+      ext_info?: {
+        ref_idx?: string;
+      };
     }
 
     export interface UploadPart

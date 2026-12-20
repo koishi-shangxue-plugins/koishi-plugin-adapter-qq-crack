@@ -11,6 +11,10 @@ import * as QQ from '../types';
 import { MessageReferenceCache } from '../reference';
 import { fromPrivateChannelId, isPrivateChannelId, toPrivateChannelId } from '../channel';
 import { logDebug } from '../logger';
+import { TtlCache } from '../cache';
+import { resolveCachedUser } from '../user';
+
+const DEFAULT_CACHE_TTL_SEC = 600;
 
 function normalizeUserName(value: unknown, userId: string): string | undefined
 {
@@ -46,6 +50,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
   public guildBot: QQGuildBot<C>;
   public selfOpenid?: string;
   readonly messageReferences = new MessageReferenceCache();
+  readonly groupInfoCache: TtlCache<QQ.GroupInfo>;
 
   internal: GroupInternal;
   http: HTTP;
@@ -76,6 +81,12 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
       parent: this,
     });
     this.internal = new GroupInternal(this, () => this.http);
+    this.groupInfoCache = new TtlCache<QQ.GroupInfo>(
+      'groupInfo',
+      this,
+      () => this.getCacheTtlMs(),
+      () => this.shouldFetchCacheImmediately(),
+    );
     this.menuManager = new MenuManager(this);
     if (config.protocol === 'websocket')
     {
@@ -103,10 +114,30 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     }
   }
 
+  getCacheTtlMs()
+  {
+    const raw = this.config.userNameCacheTTL;
+    const seconds = typeof raw === 'number' && Number.isFinite(raw)
+      ? Math.max(0, raw)
+      : DEFAULT_CACHE_TTL_SEC;
+    return seconds * 1000;
+  }
+
+  shouldFetchCacheImmediately()
+  {
+    return Boolean(this.config.fetchUserNameImmediately);
+  }
+
+  getCachedGroupInfo(groupOpenid: string, loader: () => Promise<QQ.GroupInfo>)
+  {
+    return this.groupInfoCache.getOrLoad(groupOpenid, loader);
+  }
+
   async stop()
   {
     this._disposeTokenRefresh?.();
     this.menuManager?.dispose();
+    this.groupInfoCache.dispose();
     this.joinRequestMap.clear();
     if (this.guildBot)
     {
@@ -217,6 +248,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
             appid,
             openid: userId,
           },
+          timeout: 5000,
         });
         if (response?.code === 1 && response?.data)
         {
@@ -259,7 +291,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     if (isPrivateChannelId(channelId))
     {
       const userId = fromPrivateChannelId(channelId);
-      const user = await this.getUser(userId);
+      const user = await resolveCachedUser(this, userId);
       return {
         id: channelId,
         type: Universal.Channel.Type.DIRECT,
@@ -275,7 +307,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     if (isPrivateChannelId(guildId))
     {
       const userId = fromPrivateChannelId(guildId);
-      const user = await this.getUser(userId);
+      const user = await resolveCachedUser(this, userId);
       return {
         id: guildId,
         name: user.name ?? userId,
