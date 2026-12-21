@@ -34,6 +34,13 @@
 - 新增内部 API：入群申请列表与审批、群禁言设置、入群自动审批策略与白名单管理
 - 配置意图位更新为 `GROUP_AND_C2C_EVENT`，覆盖入群申请与群消息接收相关事件
 
+## 图片发送与信息缓存
+
+- `preferBase64Image` 默认关闭。开启后，小图通过 `file_data` 上传，`base64ImageMaxSize` 按 Base64 编码后的大小计算，范围为 0 至 5 MiB，默认 5 MiB。超出阈值时使用分片上传。
+- `preferActiveDirectImage` 默认关闭。开启后，群聊和单聊中的单张纯图片可在上传时直接发送，消耗主动消息次数。适用于公网 URL 和符合直传阈值的 Base64 图片。QQ 明确返回无主动权限或发送超频，且仍可被动回复时，适配器改用被动回复。超时后请先确认消息是否送达。
+- `userNameCacheTTL` 默认为 600 秒，设为 0 可禁用缓存。群成员按群和用户分别缓存，私聊单独缓存。`bot.getGuild()` 和 `bot.getChannel()` 共用群信息缓存，`bot.internal.getGroupInfo()` 可直接查询最新群信息。
+- `fetchUserNameImmediately` 默认关闭。缓存过期时先返回已有数据并在后台刷新。开启后会等待刷新完成。
+
 ## 使用示例
 
 ### 原生按钮

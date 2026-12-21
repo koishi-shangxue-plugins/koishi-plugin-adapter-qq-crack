@@ -571,6 +571,7 @@ export namespace Message
       file_type: Type;
       url?: string;
       srv_send_msg: boolean;
+      file_name?: string;
       file_data?: unknown;
     }
 

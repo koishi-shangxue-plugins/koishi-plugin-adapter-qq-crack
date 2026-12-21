@@ -1,5 +1,6 @@
 import * as QQ from './types';
-import { Context, Dict, h, MessageEncoder } from 'koishi';
+import { imageSize } from 'image-size';
+import { Context, Dict, h, MessageEncoder, type Session } from 'koishi';
 import { QQBot } from './bot';
 import { QQGuildBot } from './bot/guild';
 import { logDebug } from './logger';
@@ -43,14 +44,104 @@ function createSendError(error: { message?: string; response?: { data?: unknown;
 }
 
 const DEFAULT_BASE64_IMAGE_MAX_MB = 5;
+const ACTIVE_IMAGE_REJECTED = new Set([40034102, 22009]); // 无主动消息权限、发送超频
 
 function getBase64ImageMaxBytes(config: Pick<QQBot.BaseConfig, 'preferBase64Image' | 'base64ImageMaxSize'>)
 {
   if (!config.preferBase64Image) return 0;
   const maxMb = typeof config.base64ImageMaxSize === 'number' && Number.isFinite(config.base64ImageMaxSize)
-    ? Math.max(0, config.base64ImageMaxSize)
+    ? Math.min(DEFAULT_BASE64_IMAGE_MAX_MB, Math.max(0, config.base64ImageMaxSize))
     : DEFAULT_BASE64_IMAGE_MAX_MB;
   return Math.floor(maxMb * 1024 * 1024);
+}
+
+function isSingleImage(elements: h[])
+{
+  return elements.length === 1 && (elements[0].type === 'img' || elements[0].type === 'image');
+}
+
+function getImageFileName(bytes: Buffer, filename?: string)
+{
+  try
+  {
+    const { type } = imageSize(bytes);
+    if (!type) return;
+    const stem = filename?.split(/[\\/]/).pop()?.replace(/\.[^.]*$/, '') || 'image';
+    return stem + '.' + type;
+  } catch
+  {
+    // 图片头无法解析时走原有分片上传流程。
+    return;
+  }
+}
+
+async function sendImage(
+  bot: QQBot,
+  targetId: string,
+  isDirect: boolean,
+  source: Buffer | string,
+  filename: string | undefined,
+  direct: boolean,
+  reply?: Pick<Session, 'messageId' | 'timestamp'>,
+)
+{
+  const file_type = QQ.Message.File.Type.IMAGE;
+  const request: QQ.Message.File.Request = { file_type, srv_send_msg: false };
+  if (typeof source === 'string')
+  {
+    request.url = source;
+  } else
+  {
+    const encodedSize = Math.ceil(source.length / 3) * 4;
+    if (encodedSize <= getBase64ImageMaxBytes(bot.config))
+    {
+      request.file_name = getImageFileName(source, filename);
+    }
+    if (!request.file_name)
+    {
+      const file = await chunkedUpload(bot, targetId, isDirect, source, filename || 'image', file_type);
+      return { sent: false, file };
+    }
+    request.file_data = source.toString('base64');
+  }
+
+  const upload = (data: QQ.Message.File.Request) => isDirect
+    ? bot.internal.sendFilePrivate(targetId, data)
+    : bot.internal.sendFileGuild(targetId, data);
+
+  const canReply = () => reply?.messageId && Date.now() - reply.timestamp < MSG_TIMEOUT;
+  if (direct)
+  {
+    try
+    {
+      const file = await upload({ ...request, srv_send_msg: true });
+      return { sent: true, file };
+    } catch (error)
+    {
+      if (!bot.http.isError(error)) throw error;
+      const code = getErrorCode(error);
+      // 只有平台明确拒绝主动发送才能改走被动回复。超时可能已经送达。
+      if (!canReply() || !ACTIVE_IMAGE_REJECTED.has(code) || error.response?.status >= 500)
+      {
+        throw createSendError(error);
+      }
+      bot.logger.warn('%s 主动发图被拒绝，改为被动回复 (code=%s)', targetId, code);
+    }
+  }
+
+  let file: QQ.Message.File.Response;
+  try
+  {
+    file = await upload(request);
+  } catch (error)
+  {
+    if (typeof source === 'string' || !bot.http.isError(error)) throw error;
+    bot.logger.warn('%s Base64 上传失败，改用分片上传 (code=%s)', targetId, getErrorCode(error));
+    file = await chunkedUpload(bot, targetId, isDirect, source, request.file_name, file_type);
+  }
+  // 上传期间回复窗口可能已经关闭，避免后续 flush 再次发起主动发送。
+  if (direct && !canReply()) throw new Error('QQ 主动发图被拒绝，上传期间被动回复已过期');
+  return { sent: false, file };
 }
 
 const markdownDataImagePattern = /!\[[^\]\n]*\]\((data:image\/[\w.+-]+;base64,[^)\s]+)\)/g;
@@ -208,140 +299,25 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
       {
         const openid = fromPrivateChannelId(this.channelId);
         const parentConfig = this.bot.parent.config;
-        const maxBase64Bytes = getBase64ImageMaxBytes(parentConfig);
         const payload: QQ.Message.Request = {
           ...data,
           msg_type: data.msg_type ?? QQ.Message.Type.TEXT,
           event_id: this.passiveEventId,
         };
-        const canTryDirectSend = Boolean(
-          parentConfig.preferActiveDirectImage
-          && !payload.content?.length
-          && !this.reference
-          && !this.passiveId
-          && !this.passiveEventId,
-        );
-        const canFallbackPassive = Boolean(msg_id);
-
-        if (this.file)
+        if (hasFile)
         {
-          const fileBuffer = Buffer.from(await this.file.arrayBuffer());
-          const estimatedBase64Bytes = Math.ceil(fileBuffer.length / 3) * 4;
-          const uploadChunked = () => chunkedUpload(
-            this.bot.parent,
-            openid,
-            true,
-            fileBuffer,
-            this.filename || 'image',
-            QQ.Message.File.Type.IMAGE,
-          );
-          let file: QQ.Message.File.Response;
-
-          if (maxBase64Bytes > 0 && estimatedBase64Bytes <= maxBase64Bytes)
+          const direct = parentConfig.preferActiveDirectImage && !this.retry
+            && isSingleImage(this.session.elements)
+            && !payload.content?.length && !this.reference && !this.passiveId && !this.passiveEventId;
+          const source = this.file ? Buffer.from(await this.file.arrayBuffer()) : this.fileUrl;
+          const result = await sendImage(this.bot.parent, openid, true, source, this.filename, direct, this.options.session);
+          sentDirectly = result.sent;
+          if (sentDirectly)
           {
-            const fileData = fileBuffer.toString('base64');
-            if (canTryDirectSend)
-            {
-              try
-              {
-                logDebug(this.bot, '[image] direct active send via file_data (%d bytes base64, srv_send_msg=true)', fileData.length);
-                r = await this.bot.parent.internal.sendFilePrivate(openid, {
-                  file_type: QQ.Message.File.Type.IMAGE,
-                  srv_send_msg: true,
-                  file_data: fileData,
-                }) as Partial<QQ.Message.Response>;
-                sentDirectly = true;
-              } catch (directError)
-              {
-                if (!this.bot.http.isError(directError)) throw directError;
-                const code = getErrorCode(directError);
-                if (canFallbackPassive)
-                {
-                  this.bot.logger.warn(
-                    '%s active direct image send (file_data) failed (code=%s), falling back to passive send',
-                    this.channelId,
-                    code,
-                  );
-                } else
-                {
-                  this.bot.logger.warn(
-                    '%s active direct image send (file_data) failed (code=%s), falling back to chunked upload',
-                    this.channelId,
-                    code,
-                  );
-                  file = await uploadChunked();
-                }
-              }
-            }
-
-            if (!sentDirectly && !file)
-            {
-              try
-              {
-                logDebug(this.bot, '[image] upload via file_data (%d bytes base64, srv_send_msg=false)', fileData.length);
-                file = await this.bot.parent.internal.sendFilePrivate(openid, {
-                  file_type: QQ.Message.File.Type.IMAGE,
-                  srv_send_msg: false,
-                  file_data: fileData,
-                });
-              } catch (fileDataError)
-              {
-                if (!this.bot.http.isError(fileDataError)) throw fileDataError;
-                const code = getErrorCode(fileDataError);
-                this.bot.logger.warn(
-                  '%s file_data image upload failed (code=%s), falling back to chunked upload',
-                  this.channelId,
-                  code,
-                );
-                file = await uploadChunked();
-              }
-            }
+            r = result.file;
           } else
           {
-            file = await uploadChunked();
-          }
-
-          if (!sentDirectly)
-          {
-            payload.media = file;
-            payload.msg_type = QQ.Message.Type.MEDIA;
-            delete payload.event_id;
-            if (!payload.content?.length) delete payload.content;
-          }
-        } else if (this.fileUrl)
-        {
-          if (canTryDirectSend)
-          {
-            try
-            {
-              logDebug(this.bot, '[image] direct active send via url (srv_send_msg=true): %s', this.fileUrl);
-              r = await this.bot.parent.internal.sendFilePrivate(openid, {
-                file_type: QQ.Message.File.Type.IMAGE,
-                srv_send_msg: true,
-                url: this.fileUrl,
-              }) as Partial<QQ.Message.Response>;
-              sentDirectly = true;
-            } catch (directError)
-            {
-              if (!this.bot.http.isError(directError)) throw directError;
-              const code = getErrorCode(directError);
-              if (!canFallbackPassive) throw directError;
-              this.bot.logger.warn(
-                '%s active direct image send (url) failed (code=%s), falling back to passive send',
-                this.channelId,
-                code,
-              );
-            }
-          }
-
-          if (!sentDirectly)
-          {
-            const file = await this.bot.parent.internal.sendFilePrivate(openid, {
-              file_type: QQ.Message.File.Type.IMAGE,
-              srv_send_msg: false,
-              url: this.fileUrl,
-            });
-            payload.media = file;
+            payload.media = result.file;
             payload.msg_type = QQ.Message.Type.MEDIA;
             delete payload.event_id;
             if (!payload.content?.length) delete payload.content;
@@ -443,7 +419,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
       session.timestamp = r.timestamp ? new Date(r.timestamp).valueOf() : Date.now();
       session.app.emit(session, 'send', session);
       this.results.push(session.event.message);
-    } else if (auditId && this.bot.config.parent.intents & QQ.Intents.MESSAGE_AUDIT)
+    } else if (auditId && this.bot.parent.config.intents & QQ.Intents.MESSAGE_AUDIT)
     {
       try
       {
@@ -471,26 +447,9 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
       {
         this.bot.logger.error(e);
       }
-    } else if (sentDirectly && !auditId && (r as Partial<QQ.Message.File.Response>)?.file_uuid)
+    } else if (sentDirectly && !auditId)
     {
-      const fileUuid = (r as Partial<QQ.Message.File.Response>).file_uuid;
-      const message = buildSendMessage(
-        this.bot,
-        {
-          id: fileUuid,
-          timestamp: r.timestamp,
-        },
-        content,
-        this.channelId,
-        this.session.guildId,
-        isDirect,
-      );
-      session.event.message = message;
-      session.event._data = r;
-      session.messageId = fileUuid;
-      session.timestamp = message.timestamp;
-      session.app.emit(session, 'send', session);
-      this.results.push(session.event.message);
+      this.bot.logger.warn('%s 主动发图回执缺少消息 ID', this.channelId);
     }
     this.content = '';
     this.file = null;
@@ -994,21 +953,13 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
     });
   }
 
-  private canSendPassively()
-  {
-    return Boolean(
-      this.passiveId
-      || (this.options?.session?.messageId && Date.now() - this.options.session.timestamp < MSG_TIMEOUT),
-    );
-  }
-
   private async recordDirectFileSend(resp: QQ.Message.File.Response, isDirect: boolean)
   {
     logDebug(
       this.bot,
       '[send] direct active image sent: target=%s id=%s audit_id=%s',
       this.session.channelId,
-      resp?.id || resp?.file_uuid || '-',
+      resp?.id || '-',
       resp?.audit_id || '-',
     );
     clearAutoStream(this.options.session);
@@ -1063,27 +1014,9 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
       {
         this.bot.logger.error(e);
       }
-    } else if (resp && !resp.audit_id && resp.file_uuid)
+    } else if (!resp?.audit_id)
     {
-      const message = buildSendMessage(
-        this.bot,
-        {
-          id: resp.file_uuid,
-          timestamp: resp.timestamp,
-        },
-        '',
-        this.session.channelId,
-        this.session.guildId,
-        isDirect,
-      );
-      session.event.message = message;
-      session.event._data = resp;
-      session.messageId = resp.file_uuid;
-      session.timestamp = message.timestamp;
-      session.channelId = this.session.channelId;
-      session.guildId = this.session.guildId;
-      session.app.emit(session, 'send', session);
-      this.results.push(session.event.message);
+      this.bot.logger.warn('%s 主动发图回执缺少消息 ID', this.channelId);
     }
   }
 
@@ -1101,172 +1034,51 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
     const targetId = isDirect
       ? fromPrivateChannelId(this.session.channelId) || this.options.session.userId
       : this.session.channelId;
-    const sendFileRequest = (data: QQ.Message.File.Request): Promise<QQ.Message.File.Response> =>
-    {
-      return isDirect
-        ? this.bot.internal.sendFilePrivate(targetId, data)
-        : this.bot.internal.sendFileGuild(targetId, data);
-    };
-
-    const isImage = file_type === QQ.Message.File.Type.IMAGE;
-    const maxBase64Bytes = isImage ? getBase64ImageMaxBytes(this.bot.config) : 0;
-    const canTryDirectSend = Boolean(
-      isImage
-      && this.bot.config.preferActiveDirectImage
-      && !this.reference
-      && !this.passiveId
-      && !this.passiveSeq
-      && !this.passiveEventId,
-    );
-    const canFallbackPassive = this.canSendPassively();
     let res: QQ.Message.File.Response;
-
     try
     {
       const capture = /^data:([\w/.+-]+);base64,(.*)$/.exec(url);
-      let rawBase64: string | null = null;
-      let fileBuffer: Buffer | null = null;
-      let isLocalSource = false;
-
+      let source: Buffer | string = url;
+      let filename = attrs.filename || attrs.title || attrs.name;
       if (capture?.[2])
       {
-        rawBase64 = capture[2].trim();
-        isLocalSource = true;
+        source = Buffer.from(capture[2], 'base64');
       } else if (await this.bot.ctx.http.isLocal(url))
       {
-        fileBuffer = Buffer.from((await this.bot.ctx.http.file(url)).data);
-        isLocalSource = true;
-      }
-
-      const resolveFileName = () =>
-      {
-        let fileName = attrs.filename || attrs.title || attrs.name || 'file';
-        if (fileName === 'file')
+        const file = await this.bot.ctx.http.file(url, attrs);
+        source = Buffer.from(file.data);
+        filename ||= file.filename;
+        if (!filename)
         {
           try
           {
-            const urlPath = new URL(url).pathname;
-            const baseName = decodeURIComponent(urlPath.split('/').pop() || '');
-            if (baseName && baseName !== '/') fileName = baseName;
+            filename = decodeURIComponent(new URL(url).pathname.split('/').pop() || '');
           } catch { }
         }
-        if (fileName === 'file') fileName = `file_${Date.now()}`;
-        return fileName;
-      };
+      }
 
-      const uploadChunked = async () =>
+      if (file_type === QQ.Message.File.Type.IMAGE)
       {
-        const buffer = fileBuffer ?? Buffer.from(rawBase64, 'base64');
-        return chunkedUpload(this.bot, targetId, isDirect, buffer, resolveFileName(), file_type);
-      };
-
-      if (isLocalSource)
-      {
-        const estimatedBase64Bytes = rawBase64 !== null
-          ? rawBase64.length
-          : Math.ceil(fileBuffer.length / 3) * 4;
-        const useFileData = isImage && maxBase64Bytes > 0 && estimatedBase64Bytes <= maxBase64Bytes;
-
-        if (useFileData)
+        const direct = this.bot.config.preferActiveDirectImage && !this.retry
+          && isSingleImage(this.session.elements)
+          && !this.reference && !this.passiveId && !this.passiveSeq && !this.passiveEventId;
+        const result = await sendImage(this.bot, targetId, isDirect, source, filename, direct, this.options.session);
+        if (result.sent)
         {
-          const fileData = rawBase64 ?? fileBuffer.toString('base64');
-          if (canTryDirectSend)
-          {
-            try
-            {
-              logDebug(this.bot, '[image] direct active send via file_data (%d bytes base64, srv_send_msg=true)', fileData.length);
-              const directResp = await sendFileRequest({
-                file_type,
-                srv_send_msg: true,
-                file_data: fileData,
-              });
-              await this.recordDirectFileSend(directResp, isDirect);
-              this.retry = false;
-              return;
-            } catch (directError)
-            {
-              if (!this.bot.http.isError(directError)) throw directError;
-              const code = getErrorCode(directError);
-              if (canFallbackPassive)
-              {
-                this.bot.logger.warn(
-                  '%s active direct image send (file_data) failed (code=%s), falling back to passive send',
-                  this.session.cid,
-                  code,
-                );
-              } else
-              {
-                this.bot.logger.warn(
-                  '%s active direct image send (file_data) failed (code=%s), falling back to chunked upload',
-                  this.session.cid,
-                  code,
-                );
-                res = await uploadChunked();
-                this.retry = false;
-                return res;
-              }
-            }
-          }
-
-          try
-          {
-            logDebug(this.bot, '[image] upload via file_data (%d bytes base64, srv_send_msg=false)', fileData.length);
-            res = await sendFileRequest({
-              file_type,
-              srv_send_msg: false,
-              file_data: fileData,
-            });
-          } catch (fileDataError)
-          {
-            if (!this.bot.http.isError(fileDataError)) throw fileDataError;
-            const code = getErrorCode(fileDataError);
-            this.bot.logger.warn(
-              '%s file_data image upload failed (code=%s), falling back to chunked upload',
-              this.session.cid,
-              code,
-            );
-            res = await uploadChunked();
-          }
-        } else
-        {
-          logDebug(
-            this.bot,
-            '[file] upload via chunkedUpload (type=%d, base64=%d bytes, max=%d bytes)',
-            file_type,
-            estimatedBase64Bytes,
-            maxBase64Bytes,
-          );
-          res = await uploadChunked();
+          await this.recordDirectFileSend(result.file, isDirect);
+          this.retry = false;
+          return;
         }
+        res = result.file;
+      } else if (typeof source === 'string')
+      {
+        const request = { file_type, srv_send_msg: false, url: source };
+        res = isDirect
+          ? await this.bot.internal.sendFilePrivate(targetId, request)
+          : await this.bot.internal.sendFileGuild(targetId, request);
       } else
       {
-        if (canTryDirectSend)
-        {
-          try
-          {
-            logDebug(this.bot, '[image] direct active send via url (srv_send_msg=true): %s', url);
-            const directResp = await sendFileRequest({
-              file_type,
-              srv_send_msg: true,
-              url,
-            });
-            await this.recordDirectFileSend(directResp, isDirect);
-            this.retry = false;
-            return;
-          } catch (directError)
-          {
-            if (!this.bot.http.isError(directError)) throw directError;
-            const code = getErrorCode(directError);
-            if (!canFallbackPassive) throw directError;
-            this.bot.logger.warn(
-              '%s active direct image send (url) failed (code=%s), falling back to passive send',
-              this.session.cid,
-              code,
-            );
-          }
-        }
-        logDebug(this.bot, '[file] upload via url (type=%d, srv_send_msg=false): %s', file_type, url);
-        res = await sendFileRequest({ file_type, srv_send_msg: false, url });
+        res = await chunkedUpload(this.bot, targetId, isDirect, source, filename || 'file_' + Date.now(), file_type);
       }
     } catch (e)
     {

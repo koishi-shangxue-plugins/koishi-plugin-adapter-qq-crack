@@ -288,7 +288,7 @@ export async function decodeGroupMessage(
       if (!bot.config.disableUserNamePersist)
         for (const mention of data.mentions)
           if (mention.scope === 'single' && mention.username && !isSelfMention(bot, mention))
-            scheduleUserNameUpdate(bot, mention.id, mention.username);
+            scheduleUserNameUpdate(bot, mention.id, mention.username, groupId);
     }
     else { message.elements.push(h.text(data.content)); }
   }

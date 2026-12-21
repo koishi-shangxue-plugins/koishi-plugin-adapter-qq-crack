@@ -128,9 +128,9 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     return Boolean(this.config.fetchUserNameImmediately);
   }
 
-  getCachedGroupInfo(groupOpenid: string, loader: () => Promise<QQ.GroupInfo>)
+  private getCachedGroupInfo(groupOpenid: string)
   {
-    return this.groupInfoCache.getOrLoad(groupOpenid, loader);
+    return this.groupInfoCache.getOrLoad(groupOpenid, () => this.internal.getGroupInfo(groupOpenid));
   }
 
   async stop()
@@ -298,7 +298,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
         name: user.name ?? userId,
       };
     }
-    const group = await this.internal.getGroupInfo(channelId);
+    const group = await this.getCachedGroupInfo(channelId);
     return decodeGroupChannel(group);
   }
 
@@ -314,7 +314,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
         avatar: user.avatar,
       };
     }
-    const group = await this.internal.getGroupInfo(guildId);
+    const group = await this.getCachedGroupInfo(guildId);
     return decodeGroupGuild(group);
   }
 

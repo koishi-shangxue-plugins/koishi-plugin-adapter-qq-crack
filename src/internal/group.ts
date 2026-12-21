@@ -182,15 +182,6 @@ GroupInternal.define(false, {
   },
 }, { responseType: 'text' });
 
-const originalGetGroupInfo = GroupInternal.prototype.getGroupInfo;
-
-// 复用机器人配置中的缓存策略，避免重复请求群信息接口
-GroupInternal.prototype.getGroupInfo = function (this: GroupInternal, group_openid: string)
-{
-  const bot = this.getBot() as QQBot;
-  return bot.getCachedGroupInfo(group_openid, () => originalGetGroupInfo.call(this, group_openid));
-};
-
 const originalGetJoinRequestList = GroupInternal.prototype.getJoinRequestList;
 
 // 拉取申请列表时同步登记，保证后续可以直接用 join_request_id 调用通用审批接口

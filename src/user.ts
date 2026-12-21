@@ -1,9 +1,8 @@
 import { Session } from 'koishi';
 import { QQBot } from './bot';
-import { BaseConfig } from './config';
+import { isPrivateChannelId } from './channel';
 import { logDebug } from './logger';
 
-const DEFAULT_USERNAME_CACHE_TTL_SEC = 600;
 const USERNAME_CACHE_MAX_SIZE = 10_000;
 const USERNAME_WRITE_DELAY = 1000;
 const FAILED_FETCH_COOLDOWN_MAX_MS = 60_000;
@@ -91,6 +90,11 @@ function isSelfUser(bot: QQBot, userId: string)
     || userId === bot.user?.id;
 }
 
+function userCacheKey(userId: string, guildId?: string)
+{
+  return JSON.stringify([guildId && !isPrivateChannelId(guildId) ? guildId : null, userId]);
+}
+
 class UserNameStore
 {
   private readonly cache = new Map<string, CachedUserName>();
@@ -106,74 +110,31 @@ class UserNameStore
     bot.ctx.on('dispose', () => this.dispose());
   }
 
-  private getCacheTtlMs()
+  private setCached(key: string, name: string, avatar?: string)
   {
-    const raw = (this.bot.config as BaseConfig).userNameCacheTTL;
-    const seconds = typeof raw === 'number' && Number.isFinite(raw)
-      ? Math.max(0, raw)
-      : DEFAULT_USERNAME_CACHE_TTL_SEC;
-    return seconds * 1000;
-  }
-
-  private shouldFetchImmediately()
-  {
-    return Boolean((this.bot.config as BaseConfig).fetchUserNameImmediately);
-  }
-
-  private isPersistDisabled()
-  {
-    return Boolean((this.bot.config as BaseConfig).disableUserNamePersist);
-  }
-
-  private getCacheEntry(userId: string)
-  {
-    const cached = this.cache.get(userId);
-    if (!cached) return;
-    const name = normalizeUserName(cached.name, userId);
-    if (!name)
-    {
-      this.cache.delete(userId);
-      return;
-    }
-    return {
-      name,
-      avatar: cached.avatar,
-      expired: cached.expiresAt <= Date.now(),
-    };
-  }
-
-  private setCached(userId: string, name: string, avatar?: string)
-  {
-    const ttlMs = this.getCacheTtlMs();
+    const ttlMs = this.bot.getCacheTtlMs();
     if (this.disposed || ttlMs <= 0) return;
 
-    this.cache.delete(userId);
-    this.cache.set(userId, {
-      name,
-      avatar,
-      expiresAt: Date.now() + ttlMs,
-    });
-    this.failedFetches.delete(userId);
-
+    this.cache.delete(key);
+    this.cache.set(key, { name, avatar, expiresAt: Date.now() + ttlMs });
+    this.failedFetches.delete(key);
     if (this.cache.size > USERNAME_CACHE_MAX_SIZE)
     {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey !== undefined) this.cache.delete(oldestKey);
+      this.cache.delete(this.cache.keys().next().value);
     }
   }
 
-  private isInFailureCooldown(userId: string, ttlMs: number)
+  private trimFailures()
   {
-    if (ttlMs <= 0) return false;
-    const failedAt = this.failedFetches.get(userId);
-    if (failedAt === undefined) return false;
-    const cooldown = Math.min(FAILED_FETCH_COOLDOWN_MAX_MS, ttlMs);
-    if (Date.now() - failedAt < cooldown) return true;
-    this.failedFetches.delete(userId);
-    return false;
+    const cutoff = Date.now() - Math.min(FAILED_FETCH_COOLDOWN_MAX_MS, this.bot.getCacheTtlMs());
+    for (const [key, failedAt] of this.failedFetches)
+    {
+      if (failedAt > cutoff && this.failedFetches.size <= USERNAME_CACHE_MAX_SIZE) break;
+      this.failedFetches.delete(key);
+    }
   }
 
-  async load(userId: string)
+  private async load(userId: string)
   {
     if (this.disposed || isSelfUser(this.bot, userId)) return '';
 
@@ -190,7 +151,6 @@ class UserNameStore
         const user = await database.getUser(this.bot.platform, userId, ['name']);
         const name = normalizeUserName(user?.name, userId);
         if (!name || this.disposed) return '';
-        this.setCached(userId, name);
         return name;
       } catch (error)
       {
@@ -206,14 +166,16 @@ class UserNameStore
     return task;
   }
 
-  schedule(userId: string, name: string, avatar?: string)
+  schedule(userId: string, name: string, guildId?: string, avatar?: string)
   {
     const normalized = normalizeUserName(name, userId);
     if (!normalized || this.disposed || isSelfUser(this.bot, userId)) return;
     name = normalized;
 
-    this.setCached(userId, name, avatar);
-    if (this.isPersistDisabled()) return;
+    const key = userCacheKey(userId, guildId);
+    this.pendingFetches.delete(key);
+    this.setCached(key, name, avatar);
+    if (this.bot.config.disableUserNamePersist) return;
 
     const database = this.bot.ctx.get('database');
     if (!database) return;
@@ -257,10 +219,13 @@ class UserNameStore
   {
     if (this.disposed || isSelfUser(this.bot, userId)) return;
 
-    const pending = this.pendingFetches.get(userId);
+    const key = userCacheKey(userId, guildId);
+    this.trimFailures();
+    if (this.failedFetches.has(key)) return;
+    const pending = this.pendingFetches.get(key);
     if (pending) return pending;
 
-    const task = (async (): Promise<ResolvedUserInfo | undefined> =>
+    const task = Promise.resolve().then(async (): Promise<ResolvedUserInfo | undefined> =>
     {
       const startTime = Date.now();
       let userInfo: ResolvedUserInfo | undefined;
@@ -272,6 +237,7 @@ class UserNameStore
         this.bot.logger.warn(error);
       }
       if (this.disposed) return;
+      if (this.pendingFetches.get(key) !== task) return this.cache.get(key);
 
       const resolvedName = normalizeUserName(userInfo?.name, userId);
       logDebug(
@@ -283,38 +249,46 @@ class UserNameStore
       );
       if (resolvedName)
       {
-        this.schedule(userId, resolvedName, userInfo?.avatar);
+        this.schedule(userId, resolvedName, guildId, userInfo?.avatar);
         return {
           name: resolvedName,
           avatar: userInfo?.avatar,
         };
       }
 
-      if (this.getCacheTtlMs() > 0)
+      if (this.bot.getCacheTtlMs() > 0)
       {
-        this.failedFetches.set(userId, Date.now());
+        this.failedFetches.set(key, Date.now());
+        this.trimFailures();
       }
       return userInfo?.avatar ? { avatar: userInfo.avatar } : undefined;
-    })().finally(() =>
+    }).finally(() =>
     {
-      this.pendingFetches.delete(userId);
+      if (this.pendingFetches.get(key) === task) this.pendingFetches.delete(key);
     });
 
-    this.pendingFetches.set(userId, task);
+    this.pendingFetches.set(key, task);
     return task;
   }
 
-  private refreshInBackground(userId: string, guildId?: string)
+  private async resolveInfo(userId: string, guildId?: string): Promise<ResolvedUserInfo>
   {
-    const ttlMs = this.getCacheTtlMs();
-    if (this.disposed || this.pendingFetches.has(userId) || this.isInFailureCooldown(userId, ttlMs))
+    const key = userCacheKey(userId, guildId);
+    const cacheEnabled = this.bot.getCacheTtlMs() > 0;
+    const cached = cacheEnabled ? this.cache.get(key) : undefined;
+    if (cached && cached.expiresAt > Date.now()) return cached;
+
+    if (cached && !this.bot.shouldFetchCacheImmediately())
     {
-      return;
+      void this.fetchUpstream(userId, guildId).catch(error => this.bot.logger.warn(error));
+      return cached;
     }
-    void this.fetchUpstream(userId, guildId).catch((error) =>
-    {
-      this.bot.logger.warn(error);
-    });
+
+    // Koishi 用户表只有全局名称。首次查询优先获取当前会话的昵称，失败才使用数据库兜底。
+    const upstream = await this.fetchUpstream(userId, guildId);
+    if (upstream?.name) return upstream;
+    const name = cached?.name || await this.load(userId) || undefined;
+    return { name, avatar: upstream?.avatar || cached?.avatar };
   }
 
   async patchSession(session: Session)
@@ -323,105 +297,16 @@ class UserNameStore
     if (!userId || isSelfUser(this.bot, userId)) return;
     clearOpenIdAsName(session, userId);
 
+    const guildId = session.isDirect ? undefined : session.guildId;
     const directName = normalizeUserName(session.event.user?.name, userId);
     if (directName)
     {
       applyUserInfoToSession(session, userId, directName);
-      this.schedule(userId, directName);
+      this.schedule(userId, directName, guildId, session.event.user?.avatar);
       return;
     }
-
-    const ttlMs = this.getCacheTtlMs();
-    const fetchImmediately = this.shouldFetchImmediately();
-
-    // TTL = 0 表示禁用缓存，始终直接向上游获取用户名。
-    if (ttlMs <= 0)
-    {
-      logDebug(this.bot, '[username] cache disabled (TTL=0), fetching upstream: user=%s', userId);
-      const upstream = await this.fetchUpstream(userId, session.guildId);
-      if (upstream?.name)
-      {
-        applyUserInfoToSession(session, userId, upstream.name, upstream.avatar);
-        return;
-      }
-      if (upstream?.avatar)
-      {
-        applyUserInfoToSession(session, userId, undefined, upstream.avatar);
-      }
-      const storedName = await this.load(userId);
-      if (storedName) applyUserInfoToSession(session, userId, storedName);
-      return;
-    }
-
-    const cached = this.getCacheEntry(userId);
-    if (cached)
-    {
-      if (!cached.expired)
-      {
-        logDebug(this.bot, '[username] cache hit: user=%s name=%s', userId, cached.name);
-        applyUserInfoToSession(session, userId, cached.name, cached.avatar);
-        return;
-      }
-
-      if (!fetchImmediately)
-      {
-        // 缓存过期时先返回旧缓存避免阻塞，并在后台异步更新。
-        logDebug(this.bot, '[username] cache expired, serving stale & refreshing in background: user=%s name=%s', userId, cached.name);
-        applyUserInfoToSession(session, userId, cached.name, cached.avatar);
-        this.refreshInBackground(userId, session.guildId);
-        return;
-      }
-
-      // 立即获取开启时，缓存过期后同步向上游获取，失败再回退旧缓存。
-      logDebug(this.bot, '[username] cache expired, fetching upstream immediately: user=%s', userId);
-      const upstream = await this.fetchUpstream(userId, session.guildId);
-      if (upstream?.name)
-      {
-        applyUserInfoToSession(session, userId, upstream.name, upstream.avatar);
-        return;
-      }
-      applyUserInfoToSession(session, userId, cached.name, upstream?.avatar || cached.avatar);
-      return;
-    }
-
-    // 内存缓存未命中：关闭立即获取时先查本地数据库（老用户秒回并后台刷新），全新用户再同步查上游。
-    if (!fetchImmediately)
-    {
-      const storedName = await this.load(userId);
-      if (storedName)
-      {
-        logDebug(this.bot, '[username] db hit, serving & refreshing in background: user=%s name=%s', userId, storedName);
-        applyUserInfoToSession(session, userId, storedName);
-        this.refreshInBackground(userId, session.guildId);
-        return;
-      }
-
-      if (!this.isInFailureCooldown(userId, ttlMs))
-      {
-        logDebug(this.bot, '[username] cache/db miss (new user), fetching upstream: user=%s', userId);
-        const upstream = await this.fetchUpstream(userId, session.guildId);
-        if (upstream)
-        {
-          applyUserInfoToSession(session, userId, upstream.name, upstream.avatar);
-        }
-      }
-      return;
-    }
-
-    // 立即获取开启且内存未命中：同步向上游获取，失败再回退本地数据库。
-    logDebug(this.bot, '[username] cache miss, fetching upstream immediately: user=%s', userId);
-    const upstream = await this.fetchUpstream(userId, session.guildId);
-    if (upstream?.name)
-    {
-      applyUserInfoToSession(session, userId, upstream.name, upstream.avatar);
-      return;
-    }
-    if (upstream?.avatar)
-    {
-      applyUserInfoToSession(session, userId, undefined, upstream.avatar);
-    }
-    const storedName = await this.load(userId);
-    if (storedName) applyUserInfoToSession(session, userId, storedName);
+    const info = await this.resolveInfo(userId, guildId);
+    applyUserInfoToSession(session, userId, info.name, info.avatar);
   }
 
   async resolveUser(userId: string, guildId?: string): Promise<{ id: string; name?: string; avatar: string; }>
@@ -436,73 +321,11 @@ class UserNameStore
       };
     }
 
-    const ttlMs = this.getCacheTtlMs();
-    const fetchImmediately = this.shouldFetchImmediately();
-
-    if (ttlMs <= 0)
-    {
-      const upstream = await this.fetchUpstream(userId, guildId);
-      const name = upstream?.name || await this.load(userId) || undefined;
-      return {
-        id: userId,
-        ...(name ? { name } : {}),
-        avatar: upstream?.avatar || defaultAvatar,
-      };
-    }
-
-    const cached = this.getCacheEntry(userId);
-    if (cached)
-    {
-      if (!cached.expired)
-      {
-        logDebug(this.bot, '[username] cache hit (resolveUser): user=%s name=%s', userId, cached.name);
-        return {
-          id: userId,
-          name: cached.name,
-          avatar: cached.avatar || defaultAvatar,
-        };
-      }
-
-      if (!fetchImmediately)
-      {
-        logDebug(this.bot, '[username] cache expired (resolveUser), serving stale & refreshing: user=%s name=%s', userId, cached.name);
-        this.refreshInBackground(userId, guildId);
-        return {
-          id: userId,
-          name: cached.name,
-          avatar: cached.avatar || defaultAvatar,
-        };
-      }
-
-      const upstream = await this.fetchUpstream(userId, guildId);
-      return {
-        id: userId,
-        name: upstream?.name || cached.name,
-        avatar: upstream?.avatar || cached.avatar || defaultAvatar,
-      };
-    }
-
-    if (!fetchImmediately)
-    {
-      const storedName = await this.load(userId);
-      if (storedName)
-      {
-        logDebug(this.bot, '[username] db hit (resolveUser), serving & refreshing: user=%s name=%s', userId, storedName);
-        this.refreshInBackground(userId, guildId);
-        return {
-          id: userId,
-          name: storedName,
-          avatar: defaultAvatar,
-        };
-      }
-    }
-
-    const upstream = await this.fetchUpstream(userId, guildId);
-    const name = upstream?.name || await this.load(userId) || undefined;
+    const info = await this.resolveInfo(userId, guildId);
     return {
       id: userId,
-      ...(name ? { name } : {}),
-      avatar: upstream?.avatar || defaultAvatar,
+      ...(info.name ? { name: info.name } : {}),
+      avatar: info.avatar || defaultAvatar,
     };
   }
 
@@ -531,9 +354,9 @@ function getUserNameStore(bot: QQBot)
   return store;
 }
 
-export function scheduleUserNameUpdate(bot: QQBot, userId: string, name: string)
+export function scheduleUserNameUpdate(bot: QQBot, userId: string, name: string, guildId?: string)
 {
-  getUserNameStore(bot).schedule(userId, name);
+  getUserNameStore(bot).schedule(userId, name, guildId);
 }
 
 export async function patchSessionUserName(bot: QQBot, session: Session)

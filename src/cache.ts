@@ -37,11 +37,13 @@ export class TtlCache<T>
 
   set(key: string, value: T)
   {
+    this.pending.delete(key);
     this.setEntry(key, value, this.getTtlMs());
   }
 
   delete(key: string)
   {
+    this.pending.delete(key);
     this.entries.delete(key);
   }
 
@@ -64,14 +66,15 @@ export class TtlCache<T>
 
     const task = loader().then((value) =>
     {
-      if (!this.disposed)
+      // 更新、删除或清空后，旧请求不能覆盖新值或清除新请求。
+      if (this.pending.get(key) === task)
       {
         this.setEntry(key, value, this.getTtlMs());
       }
       return value;
     }).finally(() =>
     {
-      this.pending.delete(key);
+      if (this.pending.get(key) === task) this.pending.delete(key);
     });
 
     this.pending.set(key, task);
