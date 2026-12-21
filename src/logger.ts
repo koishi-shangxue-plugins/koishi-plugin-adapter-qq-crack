@@ -9,7 +9,7 @@ export interface DebugConfig
 
 const debugLogger = new Logger('DEV:adapter-qq-crack');
 
-function isDebugEnabled(config: DebugConfig | undefined): boolean
+export function isDebugEnabled(config: DebugConfig | undefined): boolean
 {
   if (!config) return false;
   if (typeof config.loggerinfo === 'boolean') return config.loggerinfo;

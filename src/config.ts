@@ -33,6 +33,11 @@ export interface BaseConfig extends QQ.Options
   autoStreamText: QQ.AutoStreamText[];
   useMarkdownIfAt: boolean;
   disableUserNamePersist: boolean;
+  userNameCacheTTL: number;
+  fetchUserNameImmediately: boolean;
+  preferBase64Image: boolean;
+  base64ImageMaxSize?: number;
+  preferActiveDirectImage: boolean;
   userInfoApi?: string;
   protocol: 'websocket' | 'webhook';
   path?: string;
@@ -176,6 +181,23 @@ export const Config: Schema<Config> = Schema.intersect([
       }),
     ]),
   ]),
+  Schema.intersect([
+    Schema.object({
+      preferBase64Image: Schema.boolean().default(false).description('优先使用 Base64（file_data 字段）发送图片，超过体积阈值后回退分片上传。开启此选项可能可以减少小图的回复延迟。'),
+    }).description('图片发送优化'),
+    Schema.union([
+      Schema.object({
+        preferBase64Image: Schema.const(true).required(),
+        base64ImageMaxSize: Schema.number().min(0).default(5).description('允许使用 Base64（file_data）发送的最大 Base64 体积（MB），超过该体积后自动回退分片上传（官方单次直传上限约为 5 MB）。'),
+      }),
+      Schema.object({
+        preferBase64Image: Schema.const(false),
+      }),
+    ]),
+    Schema.object({
+      preferActiveDirectImage: Schema.boolean().default(false).description('群聊/单聊发图时优先使用主动消息并立即发送（srv_send_msg: true），可省去一次发消息请求。会占用主动消息次数并拆散图文消息（图文混杂时图片走主动立即发送、前后文字走被动回复），建议体积小的图且量不多、希望出图更快的纯图片场景开启；若因无主动权限或配额/频控导致发送失败，在可被动回复时将自动降级为被动发送。'),
+    }),
+  ]),
   Schema.object({
     autoStreamText: Schema.array(Schema.union([
       Schema.const('private').description('私聊'),
@@ -183,6 +205,8 @@ export const Config: Schema<Config> = Schema.intersect([
       Schema.const('guild').description('频道'),
     ])).role('checkbox').description('选择使用原生 Markdown 流式发送纯文本消息的会话类型。').default([]),
     useMarkdownIfAt: Schema.boolean().description('在包含 `<at>` 元素时使用 Markdown 格式，禁用将忽略 `<at>` 元素。').default(true),
+    userNameCacheTTL: Schema.number().min(0).default(600).description('内存缓存过期时间（秒），同时作用于用户名与群/频道信息（getGroupInfo / getGuild / getChannel）；设为 0 表示禁用缓存（始终向上游获取）。'),
+    fetchUserNameImmediately: Schema.boolean().default(false).description('是否在缓存到期后立即同步向上游获取最新信息（作用于用户名及 getGroupInfo / getGuild / getChannel）。开启后可能会短暂阻塞消息，导致消息接收产生延迟；关闭时缓存过期会先使用旧缓存并在后台异步更新（全新记录仍会先查询后写入缓存）。'),
     loggerinfo: Schema.boolean().default(false).description('调试模式').experimental(),
     disableUserNamePersist: Schema.boolean().default(false).description('禁用将消息中的用户名更新到已有用户记录（调试用）。').experimental(),
   }).description('高级设置'),

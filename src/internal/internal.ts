@@ -1,6 +1,22 @@
 import { Bot, Dict, HTTP, makeArray } from 'koishi';
 import type { MessageReferenceCache } from '../reference';
-import { logDebug } from '../logger';
+import { isDebugEnabled, logDebug } from '../logger';
+
+function formatRequestConfigForLog(config: HTTP.RequestConfig): HTTP.RequestConfig
+{
+  const data = config.data;
+  if (data && typeof data === 'object' && 'file_data' in data && typeof data.file_data === 'string')
+  {
+    return {
+      ...config,
+      data: {
+        ...data,
+        file_data: `<base64 ${data.file_data.length} bytes>`,
+      },
+    };
+  }
+  return config;
+}
 
 interface AuthorizationBot extends Bot
 {
@@ -80,16 +96,20 @@ export class Internal
               await authorizationHost.prepareRequestAuthorization();
             }
             const http = this.http();
+            const startTime = Date.now();
             try
             {
-              logDebug(this.bot, `${method} ${url} request: %o`, config);
+              if (isDebugEnabled(this.bot))
+              {
+                logDebug(this.bot, `${method} ${url} request: %o`, formatRequestConfigForLog(config));
+              }
               const response = await http(url, { ...config, method });
-              logDebug(this.bot, `${method} ${url} response: %o, trace id: %s`, response.data, response.headers.get('x-tps-trace-id'));
+              logDebug(this.bot, `${method} ${url} response (%dms): %o, trace id: %s`, Date.now() - startTime, response.data, response.headers.get('x-tps-trace-id'));
               return response.data;
             } catch (error)
             {
               if (!http.isError(error) || !error.response) throw error;
-              logDebug(this.bot, `${method} ${url} response: %o, trace id: %s`, error.response.data, error.response.headers.get('x-tps-trace-id'));
+              logDebug(this.bot, `${method} ${url} response (%dms): %o, trace id: %s`, Date.now() - startTime, error.response.data, error.response.headers.get('x-tps-trace-id'));
               throw error;
             }
           };

@@ -7,8 +7,8 @@ declare module './internal' {
   {
     sendMessage(channel_id: string, data: QQ.Message.Request): Promise<QQ.Message.SendResponse>;
     sendPrivateMessage(openid: string, data: QQ.Message.Request): Promise<QQ.Message.SendResponse>;
-    sendFilePrivate(openid: string, data: QQ.Message.File.Request): Promise<any>;
-    sendFileGuild(group_openid: string, data: QQ.Message.File.Request): Promise<any>;
+    sendFilePrivate(openid: string, data: QQ.Message.File.Request): Promise<QQ.Message.File.Response>;
+    sendFileGuild(group_openid: string, data: QQ.Message.File.Request): Promise<QQ.Message.File.Response>;
     completeUploadPrivate(openid: string, data: QQ.Message.File.CompleteUploadRequest): Promise<QQ.Message.File.Response>;
     completeUploadGuild(group_openid: string, data: QQ.Message.File.CompleteUploadRequest): Promise<QQ.Message.File.Response>;
     uploadPreparePrivate(openid: string, data: QQ.Message.File.UploadPrepareRequest): Promise<QQ.Message.File.UploadPrepareResponse>;
@@ -181,6 +181,15 @@ GroupInternal.define(false, {
     PUT: 'acknowledgeInteraction',
   },
 }, { responseType: 'text' });
+
+const originalGetGroupInfo = GroupInternal.prototype.getGroupInfo;
+
+// 复用机器人配置中的缓存策略，避免重复请求群信息接口
+GroupInternal.prototype.getGroupInfo = function (this: GroupInternal, group_openid: string)
+{
+  const bot = this.getBot() as QQBot;
+  return bot.getCachedGroupInfo(group_openid, () => originalGetGroupInfo.call(this, group_openid));
+};
 
 const originalGetJoinRequestList = GroupInternal.prototype.getJoinRequestList;
 

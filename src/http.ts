@@ -3,6 +3,7 @@ import { getPublicKeyAsync, signAsync, verifyAsync } from '@noble/ed25519';
 import { QQBot } from './bot';
 import { Opcode, Payload } from './types';
 import { adaptSession } from './utils';
+import { logDebug } from './logger';
 import { IncomingHttpHeaders } from 'node:http';
 import { } from '@koishijs/plugin-server';
 
@@ -25,6 +26,7 @@ export class HttpServer<C extends Context = Context> extends Adapter<C, QQBot<C>
       const payload: Payload = ctx.request.body;
       if (payload.op === Opcode.ADDRESS_VERIFICATION)
       {
+        logDebug(bot, 'webhook address verification');
         const key = this.getPrivateKey(bot.config.secret);
         const data = payload.d.event_ts + payload.d.plain_token;
         const sig = await signAsync(new TextEncoder().encode(data), key);
@@ -42,6 +44,8 @@ export class HttpServer<C extends Context = Context> extends Adapter<C, QQBot<C>
         {
           return ctx.status = 403;
         }
+
+        logDebug(bot, 'webhook receives %s %o', payload.t, payload);
 
         if (bot.status !== Universal.Status.ONLINE)
         {
