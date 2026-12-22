@@ -29,7 +29,12 @@
   "dependencies": {
     "image-size": "^2.0.4"
   },
+  "scripts": {
+    "test": "node --test test/qq.test.cjs"
+  },
   "devDependencies": {
+    "@cordisjs/plugin-http": "^0.6.3",
+    "esbuild": "^0.25.12",
     "@noble/ed25519": "^2.2.3",
     "koishi": "^4.18.9"
   },
