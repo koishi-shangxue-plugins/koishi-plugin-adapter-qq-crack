@@ -1719,7 +1719,8 @@ export interface Interaction
     type?: number;
     resolved: {
       message_id?: string;
-      feedback_opt?: 'LIKE' | 'UNLIKE';
+      message_scene?: UserMessage['message_scene'];
+      feedback_opt?: 'LIKE' | 'UNLIKE' | 'PROMPTCLICK';
       checked?: number;
       /** 操作按钮的data字段值 */
       button_data?: string;
