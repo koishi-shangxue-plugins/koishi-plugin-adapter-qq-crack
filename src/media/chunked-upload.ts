@@ -195,14 +195,10 @@ export async function chunkedUpload(
   logDebug(bot.config, `${prefix} All ${parts.length} parts uploaded, completing...`);
 
   await bot.getAccessToken();
-  let result: QQ.Message.File.Response;
-  if (isDirect)
-  {
-    result = await bot.internal.completeUploadPrivate(targetId, { upload_id });
-  } else
-  {
-    result = await bot.internal.completeUploadGuild(targetId, { upload_id });
-  }
+  const request = { upload_id, file_name: fileName, file_type: fileType, srv_send_msg: false };
+  const result = isDirect
+    ? await bot.internal.completeUploadPrivate(targetId, request)
+    : await bot.internal.completeUploadGuild(targetId, request);
 
   logDebug(bot.config, `${prefix} Completed: file_uuid=${result.file_uuid}, ttl=${result.ttl}s`);
   return result;

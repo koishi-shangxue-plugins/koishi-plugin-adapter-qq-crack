@@ -12,6 +12,7 @@ import { applyAutoStream, clearAutoStream, updateAutoStream } from './stream';
 import { fromPrivateChannelId, isPrivateChannelId } from '../shared/channel';
 import { parseQQArkElement } from './ark';
 import { parseQQCardElement } from './card';
+import { groupAudioFormat } from '../media/audio';
 import { chunkedUpload } from '../media/chunked-upload';
 import { buildSendMessage } from './send-result';
 import { type MarkdownUpload, releaseMarkdownUploads, renderMarkdownImages } from '../media/markdown-image';
@@ -1279,7 +1280,13 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
       this.plainTextOnly = false;
       await this.flush();
       const { data } = await this.bot.ctx.http.file(attrs.src || attrs.url, attrs);
-      if (new TextDecoder().decode(data.slice(0, 7)).includes('#!SILK'))
+      const format = !this.session.isDirect && !isPrivateChannelId(this.session.channelId)
+        && groupAudioFormat(new Uint8Array(data, 0, Math.min(data.byteLength, 12)));
+      if (format)
+      {
+        this.attachedFile = await chunkedUpload(this.bot, this.session.channelId, false,
+          Buffer.from(data), 'voice.' + format, QQ.Message.File.Type.AUDIO);
+      } else if (new TextDecoder().decode(data.slice(0, 7)).includes('#!SILK'))
       {
         const onlineFile = await this.sendFile(type, {
           src: `data:audio/amr;base64,` + Buffer.from(data).toString('base64'),

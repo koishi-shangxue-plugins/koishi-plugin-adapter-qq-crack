@@ -29,6 +29,15 @@ function parseCardContent(value: unknown): QQ.Message.MessageCardContent | undef
   ) {
     return;
   }
+  if (!title.trim() || Array.from(title).length > 50 || !description.trim() || Array.from(description).length > 200)
+  {
+    throw new RangeError('QQ 图文卡片标题需为 1–50 字，描述需为 1–200 字');
+  }
+  for (const link of [url, pic_url])
+  {
+    if (link.length > 1024 || !/^https:\/\//i.test(link) || !new URL(link).hostname)
+      throw new TypeError('QQ 图文卡片链接与图片地址需为 HTTPS，且不超过 1024 字符');
+  }
   return {
     title,
     description,

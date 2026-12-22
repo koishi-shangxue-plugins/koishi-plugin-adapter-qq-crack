@@ -675,6 +675,9 @@ export namespace Message
     export interface CompleteUploadRequest
     {
       upload_id: string;
+      file_name?: string;
+      file_type?: Type;
+      srv_send_msg?: boolean;
     }
 
   }

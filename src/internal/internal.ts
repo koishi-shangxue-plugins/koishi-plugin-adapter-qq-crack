@@ -86,7 +86,7 @@ export class Internal
             {
               if (!args.length) throw new Error(`too few arguments for ${path}, received ${raw}`);
               const value = args.shift();
-              return String(value);
+              return encodeURIComponent(String(value));
             });
             const config: HTTP.RequestConfig = { ...preset };
             if (args.length === 1)
@@ -125,7 +125,7 @@ export class Internal
                   logDebug(this.bot, `${method} ${url} request: %o`, formatRequestConfigForLog(config));
                 }
                 const response = await http(url, { ...config, method });
-                logDebug(this.bot, `${method} ${url} response (%dms): %o, trace id: %s`, Date.now() - startTime, response.data, response.headers.get('x-tps-trace-id'));
+                logDebug(this.bot, `${method} ${url} response (%dms): %o, trace id: %s`, Date.now() - startTime, url.startsWith('/v2/media-images') ? '[media]' : response.data, response.headers.get('x-tps-trace-id'));
                 return response.data;
               } catch (error)
               {

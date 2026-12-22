@@ -4,7 +4,6 @@ import { h } from 'koishi';
 import type { QQBot } from '../bot';
 import { extractMarkdownText } from '../message/markdown';
 
-const MATERIAL_PATH = '/v2/media-images';
 const MATERIAL_MAX_BYTES = 10 * 1024 * 1024;
 const MATERIAL_QUOTA_FULL = '40035007';
 const IMAGE_TYPES: Record<string, string> = {
@@ -28,15 +27,13 @@ const pendingUploads = new WeakMap<QQBot, Promise<void>>();
 
 async function uploadMaterial(bot: QQBot, bytes: Buffer, contentType: string, filename: string)
 {
-  const { upload_id, presigned_url } = await bot.http.post<{ upload_id: string; presigned_url: string; }>(
-    `${MATERIAL_PATH}/prepare`, {
-      file_name: filename,
-      file_size: bytes.byteLength,
-      content_type: contentType,
-      md5: createHash('md5').update(bytes).digest('hex'),
-      sha1: createHash('sha1').update(bytes).digest('hex'),
-    },
-  );
+  const { upload_id, presigned_url } = await bot.internal.prepareMediaImage({
+    file_name: filename,
+    file_size: bytes.byteLength,
+    content_type: contentType,
+    md5: createHash('md5').update(bytes).digest('hex'),
+    sha1: createHash('sha1').update(bytes).digest('hex'),
+  });
   if (!upload_id || !presigned_url) throw new Error('QQ image upload was not prepared');
 
   // COS requires the exact declared Content-Type. Use an unauthenticated PUT.
@@ -50,7 +47,7 @@ async function uploadMaterial(bot: QQBot, bytes: Buffer, contentType: string, fi
   const md5 = put.headers.get('etag')?.replace(/"/g, '');
   if (!md5) throw new Error('QQ image upload returned no COS ETag');
 
-  const { image_id, url } = await bot.http.post<{ image_id: string; url: string; }>(`${MATERIAL_PATH}/complete`, { upload_id, md5 });
+  const { image_id, url } = await bot.internal.completeMediaImage({ upload_id, md5 });
   if (!/^qqbot-media:\/\/image\/v1\/[^\s()[\]<>]+$/.test(url))
   {
     throw new Error('QQ image upload returned an invalid material reference');
@@ -66,7 +63,7 @@ async function deleteOldestMaterial(bot: QQBot)
   {
     try
     {
-      await bot.http.delete(MATERIAL_PATH + '/' + encodeURIComponent(imageId) + '/delete');
+      await bot.internal.deleteMediaImage(imageId);
     } catch (error)
     {
       if (!bot.http.isError(error)) throw error;
