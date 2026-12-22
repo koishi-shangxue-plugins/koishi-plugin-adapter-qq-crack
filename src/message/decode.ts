@@ -57,7 +57,8 @@ export function decodeGroupMember(member: QQ.GroupMember): Universal.GuildMember
 {
   const joinedAt = Date.parse(member.joined_at);
   return {
-    user: { id: member.member_openid, name: member.username, isBot: member.bot },
+    user: { id: member.member_openid, name: member.username, isBot: member.bot, avatar: member.avatar },
+    nick: member.member_nickname,
     roles: member.member_role ? [{ id: member.member_role }] : [],
     joinedAt: Number.isFinite(joinedAt) ? joinedAt : undefined,
   };
@@ -238,6 +239,7 @@ export async function decodeGroupMessage(
   message.id = data.id;
   const groupId = data.group_openid || data.group_id;
   const userId = data.author.id || (groupId ? data.author.member_openid : data.author.user_openid);
+  if (!userId) throw new Error('QQ 消息缺少发送者标识');
   const channelId = groupId || toPrivateChannelId(userId);
   bot.messageReferences.register(channelId, data.id, data.message_scene?.ext?.map(extractReferenceFromExt).find(Boolean));
   message.elements = [];
@@ -424,7 +426,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
   let session = bot.session();
 
   if (!['GROUP_AT_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'GROUP_MEMBER_ADD', 'GROUP_MEMBER_UPDATE', 'GROUP_MEMBER_REMOVE',
-    'C2C_MESSAGE_CREATE', 'FRIEND_ADD', 'FRIEND_DEL', 'GROUP_ADD_ROBOT', 'GROUP_DEL_ROBOT', 'INTERACTION_CREATE',
+    'C2C_MESSAGE_CREATE', 'C2C_MSG_RECEIVE', 'C2C_MSG_REJECT', 'FRIEND_ADD', 'FRIEND_DEL', 'GROUP_ADD_ROBOT', 'GROUP_DEL_ROBOT', 'INTERACTION_CREATE',
     'GROUP_BOT_RECV_SCOPE_CHANGE', 'GROUP_BOT_PROACTIVE_MSG_CHANGE', 'GROUP_BOT_PERMISSION_CHANGE', 'GROUP_MEMBER_ROLE_CHANGE',
     'GROUP_JOIN_REQUEST', 'GROUP_MSG_RECEIVE', 'GROUP_MSG_REJECT'].includes(input.t))
   {
@@ -523,21 +525,24 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     session.isDirect = true;
     await decodeGroupMessage(bot, input.d, session.event.message = {}, session.event);
     session.channelId = toPrivateChannelId(session.userId);
-  } else if (input.t === 'FRIEND_ADD')
+  } else if (input.t === 'FRIEND_ADD' || input.t === 'FRIEND_DEL'
+    || input.t === 'C2C_MSG_RECEIVE' || input.t === 'C2C_MSG_REJECT')
   {
-    session.type = 'friend-added';
-    session.timestamp = input.d.timestamp;
+    session.type = {
+      FRIEND_ADD: 'friend-added', FRIEND_DEL: 'friend-deleted',
+      C2C_MSG_RECEIVE: 'c2c-msg-receive', C2C_MSG_REJECT: 'c2c-msg-reject',
+    }[input.t];
+    session.timestamp = input.d.timestamp < 1e12 ? input.d.timestamp * 1000 : input.d.timestamp;
     session.userId = input.d.openid;
-  } else if (input.t === 'FRIEND_DEL')
-  {
-    invalidateUsers(bot, input.d.openid);
-    session.type = 'friend-deleted';
-    session.timestamp = input.d.timestamp;
-    session.userId = input.d.openid;
+    session.channelId = toPrivateChannelId(session.userId);
+    session.isDirect = true;
+    if (input.t === 'FRIEND_DEL') invalidateUsers(bot, input.d.openid);
+    if (input.t !== 'FRIEND_ADD') return session;
   } else if (input.t === 'GROUP_ADD_ROBOT')
   {
     bot.groupStateCache.delete(input.d.group_openid);
     session.type = 'guild-added';
+    session.channelId = input.d.group_openid;
     session.timestamp = input.d.timestamp * 1000;
     session.guildId = input.d.group_openid;
     session.operatorId = input.d.op_member_openid;
@@ -610,15 +615,18 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
   {
     const kind = input.d.type ?? input.d.data?.type;
     if (kind !== 11 && kind !== 12) return;
-    if (!bot.config.manualAcknowledge && input.d.id)
+    const id = input.d.id;
+    if (!bot.config.manualAcknowledge && id)
     {
-      bot.internal.acknowledgeInteraction(input.d.id, { code: 0 }).catch(error =>
+      if (bot.interactionAcks.has(id)) return;
+      bot.interactionAcks.set(id, true);
+      bot.internal.acknowledgeInteraction(id, { code: 0 }).catch(error =>
         logDebug(bot, 'interaction ack failed: %s', error.response?.status));
     }
     // 快捷菜单不是按钮，不把未知的回调内容执行为指令。
     if (kind === 12 || !input.d.data?.resolved?.button_id) return;
     session.type = 'interaction/button';
-    session.userId = input.d.group_member_openid ?? input.d.user_openid ?? input.d.data.resolved.user_id;
+    session.userId = input.d.group_member_openid || input.d.user_openid || input.d.data.resolved.user_id;
     if (input.d.chat_type === QQ.ChatType.GROUP)
     {
       session.guildId = input.d.group_openid;
@@ -672,7 +680,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
   if (input.t === 'GROUP_MEMBER_REMOVE')
   {
     invalidateUsers(bot, input.d.member_openid, input.d.group_openid);
-  } else if (input.t !== 'FRIEND_DEL')
+  } else
   {
     await patchSessionUserName(bot, session);
   }

@@ -226,7 +226,7 @@ class UserNameStore
       {
         const member = await this.bot.internal.getGroupMember(guildId, userId);
         const name = normalizeUserName(member.username, userId);
-        if (name) return { name };
+        if (name) return { name, avatar: member.avatar };
       } catch (error)
       {
         const data = error.response?.data;

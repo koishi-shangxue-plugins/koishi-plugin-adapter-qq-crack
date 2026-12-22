@@ -2,7 +2,7 @@ import { Adapter, Binary, Context, Schema, Universal } from 'koishi';
 import { getPublicKeyAsync, signAsync, verifyAsync } from '@noble/ed25519';
 import { QQBot } from '../bot';
 import { Opcode, Payload } from '../types';
-import { adaptSession } from '../message/decode';
+import { dispatchQQEvent } from './dispatch';
 import { logDebug } from '../shared/logger';
 import { IncomingHttpHeaders } from 'node:http';
 import { } from '@koishijs/plugin-server';
@@ -51,13 +51,7 @@ export class HttpServer<C extends Context = Context> extends Adapter<C, QQBot<C>
         {
           await this.initialize(bot);
         }
-        bot.dispatch(bot.session({
-          type: 'internal',
-          _type: 'qq/' + payload.t.toLowerCase().replace(/_/g, '-'),
-          _data: payload.d,
-        }));
-        const session = await adaptSession(bot, payload);
-        if (session) bot.dispatch(session);
+        await dispatchQQEvent(bot, payload);
       }
 
       ctx.body = {

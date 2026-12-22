@@ -42,6 +42,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
   public guildBot: QQGuildBot<C>;
   public selfOpenid?: string;
   readonly messageReferences = new MessageReferenceCache();
+  readonly interactionAcks = new TtlCache<true>('interactionAcks', this, () => 5 * 60_000, () => true);
   readonly groupStateCache = new TtlCache<QQ.BotGroupState>(
     'botGroupState', this, () => this.getCacheTtlMs(), () => true,
   );
@@ -134,6 +135,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     this.menuManager?.dispose();
     this.groupInfoCache.dispose();
     this.groupStateCache.dispose();
+    this.interactionAcks.dispose();
     this.joinRequestMap.clear();
     if (this.guildBot)
     {

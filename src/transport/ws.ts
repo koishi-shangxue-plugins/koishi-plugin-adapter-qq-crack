@@ -1,7 +1,8 @@
 import { Adapter, Context, Schema } from 'koishi';
 import { QQBot } from '../bot';
 import { Opcode, Payload } from '../types';
-import { adaptSession, decodeUser } from '../message/decode';
+import { dispatchQQEvent } from './dispatch';
+import { decodeUser } from '../message/decode';
 import { logDebug } from '../shared/logger';
 
 export class WsClient<C extends Context = Context> extends Adapter.WsClient<C, QQBot<C, QQBot.Config & WsClient.Options>>
@@ -120,12 +121,8 @@ export class WsClient<C extends Context = Context> extends Adapter.WsClient<C, Q
         this.socket?.close(4000, 'server request reconnect');
       } else if (parsed.op === Opcode.DISPATCH)
       {
-        this.bot.dispatch(this.bot.session({
-          type: 'internal',
-          _type: 'qq/' + parsed.t.toLowerCase().replace(/_/g, '-'),
-          _data: parsed.d,
-        }));
         this._s = parsed.s;
+        await dispatchQQEvent(this.bot, parsed);
         if (parsed.t === 'READY')
         {
           this._sessionId = parsed.d.session_id;
@@ -144,8 +141,6 @@ export class WsClient<C extends Context = Context> extends Adapter.WsClient<C, Q
         {
           return this.bot.online();
         }
-        const session = await adaptSession(this.bot, parsed);
-        if (session) this.bot.dispatch(session);
       }
     });
 

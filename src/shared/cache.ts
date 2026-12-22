@@ -35,6 +35,14 @@ export class TtlCache<T>
     }
   }
 
+  has(key: string)
+  {
+    const entry = this.entries.get(key);
+    if (entry && entry.expiresAt > Date.now()) return true;
+    this.entries.delete(key);
+    return false;
+  }
+
   set(key: string, value: T)
   {
     this.pending.delete(key);

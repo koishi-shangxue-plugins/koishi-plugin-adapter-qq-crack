@@ -883,6 +883,8 @@ export interface GroupMemberEvent
 
 export interface GroupMember
 {
+  avatar?: string;
+  member_nickname?: string;
   member_openid: string;
   username: string;
   member_role: 'member' | 'owner' | 'admin';
@@ -1653,7 +1655,7 @@ export interface UserMessage
   msg_elements?: UserMessageElement[];
   id: string;
   author: {
-    id: string;
+    id?: string;
     username?: string;
     avatar?: string;
     member_nickname?: string;
@@ -1698,19 +1700,21 @@ export interface Interaction
   id: string;
   /** 11 按钮、12 快捷菜单、13 消息反馈。其他类型仅透传。 */
   type: number;
+  application_id?: string;
+  union_openid?: string;
   scene?: 'c2c' | 'group' | 'guild';
   /** 消息生产时间 */
   timestamp: string;
   /** 频道的 openid */
-  guild_id: string;
+  guild_id?: string;
   /** 文字子频道的 openid */
-  channel_id: string;
+  channel_id?: string;
   /** 群聊的 openid */
-  group_openid: string;
-  user_openid: string;
-  group_member_openid: string;
+  group_openid?: string;
+  user_openid?: string;
+  group_member_openid?: string;
   /** 0 频道、1 群聊、2 单聊，兼容旧频道值 3 */
-  chat_type: ChatType;
+  chat_type?: ChatType;
   data: {
     type?: number;
     resolved: {
@@ -1718,9 +1722,9 @@ export interface Interaction
       feedback_opt?: 'LIKE' | 'UNLIKE';
       checked?: number;
       /** 操作按钮的data字段值 */
-      button_data: string;
+      button_data?: string;
       /** 操作按钮的id字段值 */
-      button_id: string;
+      button_id?: string;
       /** 操作的用户 openid */
       user_id?: string;
     };
