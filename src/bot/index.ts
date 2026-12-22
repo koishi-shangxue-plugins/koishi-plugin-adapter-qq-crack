@@ -4,25 +4,16 @@ import { QQGuildBot } from './guild';
 import { QQMessageEncoder } from '../message/encoder';
 import { GroupInternal } from '../internal';
 import { HttpServer } from '../transport/http';
-import { decodeGroupChannel, decodeGroupGuild, decodeUser } from '../message/decode';
+import { decodeGroupMember, decodeGroupChannel, decodeGroupGuild, decodeUser } from '../message/decode';
 import { MenuManager } from './menu';
 import * as AdapterConfig from '../config';
 import * as QQ from '../types';
 import { MessageReferenceCache } from '../message/reference';
 import { fromPrivateChannelId, isPrivateChannelId, toPrivateChannelId } from '../shared/channel';
-import { logDebug } from '../shared/logger';
 import { TtlCache } from '../shared/cache';
 import { resolveCachedUser } from './user';
 
 const DEFAULT_CACHE_TTL_SEC = 600;
-
-function normalizeUserName(value: unknown, userId: string): string | undefined
-{
-  if (typeof value !== 'string') return;
-  const name = value.trim();
-  if (!name || name === userId) return;
-  return name;
-}
 
 interface JoinRequestCache
 {
@@ -215,59 +206,18 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
 
   async getUser(userId: string, guildId?: string): Promise<Universal.User>
   {
-    const api = this.config.userInfoApi || 'https://oiapi.net/api/Openid';
-    const appid = this.config.id;
-    const avatar = `https://q.qlogo.cn/qqapp/${appid}/${userId}/640`;
+    return resolveCachedUser(this, userId, guildId);
+  }
 
-    if (appid && userId && guildId && !isPrivateChannelId(guildId))
-    {
-      try
-      {
-        const member = await this.internal.getGroupMember(guildId, userId);
-        const name = normalizeUserName(member?.username, userId);
-        if (name)
-        {
-          return {
-            id: userId,
-            name,
-            avatar,
-          };
-        }
-      } catch (error)
-      {
-        logDebug(this, '[getUser] getGroupMember failed: %o', error);
-      }
-    }
+  async getGuildMember(guildId: string, userId: string): Promise<Universal.GuildMember>
+  {
+    return decodeGroupMember(await this.internal.getGroupMember(guildId, userId));
+  }
 
-    if (appid && userId)
-    {
-      try
-      {
-        const response = await this.ctx.http.get(api, {
-          params: {
-            appid,
-            openid: userId,
-          },
-          timeout: 5000,
-        });
-        if (response?.code === 1 && response?.data)
-        {
-          const name = normalizeUserName(response.data.nickname, userId);
-          return {
-            id: userId,
-            ...(name ? { name } : {}),
-            avatar: response.data.avatar || avatar,
-          };
-        }
-      } catch (error)
-      {
-        this.logger.warn(error);
-      }
-    }
-    return {
-      id: userId,
-      avatar,
-    };
+  async getGuildMemberList(guildId: string, next?: string): Promise<Universal.List<Universal.GuildMember>>
+  {
+    const result = await this.internal.getGroupMembers(guildId, { cursor: next });
+    return { data: result.members.map(decodeGroupMember), next: result.next_cursor || undefined };
   }
 
   async refreshBotGroupState(guildId: string): Promise<QQ.BotGroupState>

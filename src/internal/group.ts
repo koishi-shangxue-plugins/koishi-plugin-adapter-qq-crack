@@ -22,6 +22,7 @@ declare module './internal' {
     getGatewayBot(): Promise<QQ.GetGatewayBotResponse>;
     deleteMessage(openid: string, message_id: string): Promise<any>;
     deletePrivateMessage(userid: string, message_id: string): Promise<any>;
+    getUserInfo(user_openid: string): Promise<QQ.UserInfo>;
     getGroupInfo(group_openid: string): Promise<QQ.GroupInfo>;
     getBotGroupState(group_openid: string): Promise<QQ.BotGroupState>;
     getGroupMembers(group_openid: string, params?: Partial<{
@@ -110,6 +111,9 @@ GroupInternal.define(false, {
   },
   '/gateway/bot': {
     GET: 'getGatewayBot',
+  },
+  '/v2/users/{user.openid}/info': {
+    GET: 'getUserInfo',
   },
   '/v2/groups/{group.openid}/info': {
     GET: 'getGroupInfo',

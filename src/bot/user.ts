@@ -103,6 +103,8 @@ class UserNameStore
   private readonly pendingWrites = new Map<string, PendingUserNameWrite>();
   private readonly failedFetches = new Map<string, number>();
   private disposed = false;
+  private skipMemberLookupUntil = 0;
+  private readonly lookups: number[] = [];
 
   constructor(private readonly bot: QQBot)
   {
@@ -115,6 +117,7 @@ class UserNameStore
     const ttlMs = this.bot.getCacheTtlMs();
     if (this.disposed || ttlMs <= 0) return;
 
+    avatar ||= this.cache.get(key)?.avatar;
     this.cache.delete(key);
     this.cache.set(key, { name, avatar, expiresAt: Date.now() + ttlMs });
     this.failedFetches.delete(key);
@@ -215,6 +218,53 @@ class UserNameStore
     }
   }
 
+  private async queryProfile(userId: string, guildId?: string): Promise<ResolvedUserInfo | undefined>
+  {
+    if (guildId && !isPrivateChannelId(guildId) && Date.now() >= this.skipMemberLookupUntil)
+    {
+      try
+      {
+        const member = await this.bot.internal.getGroupMember(guildId, userId);
+        const name = normalizeUserName(member.username, userId);
+        if (name) return { name };
+      } catch (error)
+      {
+        const data = error.response?.data;
+        // 部分应用没有群成员查询权限。只暂停自动补全，显式 API 仍可调用。
+        if ([40012010, 11253].includes(Number(data?.err_code ?? data?.code)))
+        {
+          this.skipMemberLookupUntil = Date.now() + 5 * 60_000;
+        }
+      }
+    }
+
+    // 事件风暴时优先投递消息，自动补全不排长队。
+    const now = Date.now();
+    while (this.lookups.length && this.lookups[0] <= now - 1000) this.lookups.shift();
+    if (this.lookups.length >= 10) return;
+    this.lookups.push(now);
+    try
+    {
+      const info = await this.bot.internal.getUserInfo(userId);
+      return { name: normalizeUserName(info.username, userId), avatar: info.avatar };
+    } catch (error)
+    {
+      const data = error.response?.data;
+      logDebug(this.bot, '[getUser] official lookup failed: %s', data?.err_code ?? data?.code);
+    }
+
+    const api = this.bot.config.userInfoApi?.trim();
+    if (!api) return;
+    const result = await this.bot.ctx.http.get(api, {
+      params: { appid: this.bot.config.id, openid: userId },
+      timeout: 5000,
+    });
+    if (result?.code === 1 && result.data)
+    {
+      return { name: normalizeUserName(result.data.nickname, userId), avatar: result.data.avatar };
+    }
+  }
+
   private async fetchUpstream(userId: string, guildId?: string): Promise<ResolvedUserInfo | undefined>
   {
     if (this.disposed || isSelfUser(this.bot, userId)) return;
@@ -231,7 +281,7 @@ class UserNameStore
       let userInfo: ResolvedUserInfo | undefined;
       try
       {
-        userInfo = await this.bot.getUser(userId, guildId);
+        userInfo = await this.queryProfile(userId, guildId);
       } catch (error)
       {
         this.bot.logger.warn(error);
@@ -298,15 +348,18 @@ class UserNameStore
     clearOpenIdAsName(session, userId);
 
     const guildId = session.isDirect ? undefined : session.guildId;
+    const avatar = session.event.user?.avatar || this.cache.get(userCacheKey(userId, guildId))?.avatar;
+    const fallback = session.platform === 'qq' ? `https://q.qlogo.cn/qqapp/${this.bot.config.id}/${userId}/640` : undefined;
     const directName = normalizeUserName(session.event.user?.name, userId);
     if (directName)
     {
-      applyUserInfoToSession(session, userId, directName);
-      this.schedule(userId, directName, guildId, session.event.user?.avatar);
+      this.schedule(userId, directName, guildId, avatar);
+      applyUserInfoToSession(session, userId, directName, avatar || fallback);
       return;
     }
     const info = await this.resolveInfo(userId, guildId);
-    applyUserInfoToSession(session, userId, info.name, info.avatar);
+    if (session.event.user?.avatar && info.name) this.setCached(userCacheKey(userId, guildId), info.name, session.event.user.avatar);
+    applyUserInfoToSession(session, userId, info.name, avatar || info.avatar || fallback);
   }
 
   async resolveUser(userId: string, guildId?: string): Promise<{ id: string; name?: string; avatar: string; }>
@@ -327,6 +380,19 @@ class UserNameStore
       ...(info.name ? { name: info.name } : {}),
       avatar: info.avatar || defaultAvatar,
     };
+  }
+
+  invalidate(userId?: string, guildId?: string)
+  {
+    const matches = (key: string) =>
+    {
+      const [group, user] = JSON.parse(key);
+      return (!userId || user === userId) && (!guildId || group === guildId);
+    };
+    for (const store of [this.cache, this.failedFetches, this.pendingFetches])
+    {
+      for (const key of store.keys()) if (matches(key)) store.delete(key);
+    }
   }
 
   private dispose()
@@ -352,6 +418,11 @@ function getUserNameStore(bot: QQBot)
     userNameStores.set(bot, store);
   }
   return store;
+}
+
+export function invalidateUsers(bot: QQBot, userId?: string, guildId?: string)
+{
+  userNameStores.get(bot)?.invalidate(userId, guildId);
 }
 
 export function scheduleUserNameUpdate(bot: QQBot, userId: string, name: string, guildId?: string)

@@ -823,6 +823,7 @@ export interface MemberWithGuild
 
 export interface GroupMemberEvent
 {
+  union_group_openid?: string;
   group_openid: string;
   member_openid: string;
   user_openid?: string;
@@ -1592,6 +1593,14 @@ export interface UserMessageElement
   msg_elements?: UserMessageElement[];
 }
 
+export interface UserInfo
+{
+  username?: string;
+  avatar?: string;
+  union_openid?: string;
+  allow_proactive_msg?: boolean;
+}
+
 export interface UserMessage
 {
   msg_elements?: UserMessageElement[];
@@ -1599,6 +1608,8 @@ export interface UserMessage
   author: {
     id: string;
     username?: string;
+    avatar?: string;
+    member_nickname?: string;
     bot?: boolean;
     member_openid?: string;
     member_role?: 'owner' | 'admin' | 'member';
@@ -1607,7 +1618,7 @@ export interface UserMessage
     union_user_account?: string;
   };
   mentions?: (
-    | { scope: 'single'; } & this['author']
+    | { scope: 'single'; is_you?: boolean; } & this['author']
     | { scope: 'all', username: '全体成员'; }
   )[];
   content: string;
@@ -1616,6 +1627,7 @@ export interface UserMessage
   group_id?: string;
   /** 群消息事件中的群 OpenID */
   group_openid?: string;
+  union_group_openid?: string;
   message_type?: number;
   ark_data?: UserMessageArkData;
   attachments?: Attachment[]; // not listed in document?
@@ -1668,6 +1680,7 @@ export interface Interaction
 export interface GroupEvent
 {
   timestamp: number;
+  union_group_openid?: string;
   group_openid: string;
   op_member_openid: string;
 }
@@ -1680,6 +1693,7 @@ export interface UserEvent
 
 export interface GroupInfo
 {
+  union_group_openid?: string;
   group_openid: string;
   group_name: string;
   group_finger_memo: string;

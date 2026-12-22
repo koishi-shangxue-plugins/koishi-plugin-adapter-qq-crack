@@ -1,7 +1,7 @@
 import { Bot, Context, h, Session, Universal } from 'koishi';
 import * as QQ from '../types';
 import { QQBot } from '../bot';
-import { patchSessionUserName, scheduleUserNameUpdate } from '../bot/user';
+import { invalidateUsers, patchSessionUserName, scheduleUserNameUpdate } from '../bot/user';
 import { logDebug } from '../shared/logger';
 import { toPrivateChannelId } from '../shared/channel';
 import
@@ -53,6 +53,16 @@ export const decodeGuildMember = (member: QQ.Member): Universal.GuildMember => (
   joinedAt: new Date(member.joined_at).valueOf(),
 });
 
+export function decodeGroupMember(member: QQ.GroupMember): Universal.GuildMember
+{
+  const joinedAt = Date.parse(member.joined_at);
+  return {
+    user: { id: member.member_openid, name: member.username, isBot: member.bot },
+    roles: member.member_role ? [{ id: member.member_role }] : [],
+    joinedAt: Number.isFinite(joinedAt) ? joinedAt : undefined,
+  };
+}
+
 function decodeGroupMemberEvent(input: QQ.GroupMemberEvent)
 {
   const user = input.user ? decodeUser(input.user) : { id: input.member_openid };
@@ -98,10 +108,10 @@ function normalizeGroupMessageAtSelf(message: Universal.Message, selfId: string,
 function resolveBotOpenid(input: QQ.UserMessage, bot: QQBot)
 {
   const mention = input.mentions?.find(
-    (m): m is { scope: 'single'; id: string; is_you?: boolean; } =>
+    (m): m is Extract<typeof m, { scope: 'single' }> =>
       m.scope === 'single' && ('is_you' in m) && !!m.is_you,
   );
-  return mention?.id ?? bot.selfOpenid;
+  return mention?.id || mention?.member_openid || bot.selfOpenid;
 }
 
 function isSelfMention(bot: QQBot, mention: NonNullable<QQ.UserMessage['mentions']>[number])
@@ -227,7 +237,8 @@ export async function decodeGroupMessage(
 {
   message.id = data.id;
   const groupId = data.group_openid || data.group_id;
-  const channelId = groupId || toPrivateChannelId(data.author.id);
+  const userId = data.author.id || (groupId ? data.author.member_openid : data.author.user_openid);
+  const channelId = groupId || toPrivateChannelId(userId);
   bot.messageReferences.register(channelId, data.id, data.message_scene?.ext?.map(extractReferenceFromExt).find(Boolean));
   message.elements = [];
   const quotedReferenceId = data.message_scene?.ext?.map(extractQuotedReferenceFromExt).find(Boolean);
@@ -253,9 +264,13 @@ export async function decodeGroupMessage(
     if (data.mentions?.length)
     {
       // 构建 mentions id 集合，用于识别 content 里的 <@id> 是否在 mentions 列表中
-      const mentionIds = new Set(data.mentions
-        .filter(m => m.scope === 'single')
-        .map(m => m.id));
+      const mentions = new Map<string, QQ.UserMessage['author']>();
+      for (const item of data.mentions)
+      {
+        if (item.scope !== 'single') continue;
+        if (item.id) mentions.set(item.id, item);
+        if (item.member_openid) mentions.set(item.member_openid, item);
+      }
       const hasAll = data.mentions.some(m => m.scope === 'all');
 
       // 直接在原始 content 上按 <@id> / <@all> 分割，避免 h.escape 后正则复杂度问题
@@ -270,9 +285,10 @@ export async function decodeGroupMessage(
           if (id === 'all' && hasAll)
           {
             message.elements.push(h('at', { type: 'all' }));
-          } else if (mentionIds.has(id))
+          } else if (mentions.has(id))
           {
-            message.elements.push(h.at(id));
+            const item = mentions.get(id);
+            message.elements.push(h.at(item.id || id, { name: item.member_nickname || item.username }));
           } else
           {
             // 不在 mentions 列表里，当普通文本处理
@@ -288,7 +304,7 @@ export async function decodeGroupMessage(
       if (!bot.config.disableUserNamePersist)
         for (const mention of data.mentions)
           if (mention.scope === 'single' && mention.username && !isSelfMention(bot, mention))
-            scheduleUserNameUpdate(bot, mention.id, mention.username, groupId);
+            scheduleUserNameUpdate(bot, mention.id || mention.member_openid, mention.username, groupId);
     }
     else { message.elements.push(h.text(data.content)); }
   }
@@ -321,15 +337,19 @@ export async function decodeGroupMessage(
   payload.timestamp = new Date(date).valueOf();
   payload.guild = groupId && { id: groupId };
   const user: Universal.User & { role?: string; } = {
-    id: data.author.id,
-    name: data.author.username,
-    avatar: `https://q.qlogo.cn/qqapp/${bot.config.id}/${data.author.id}/640`,
+    id: userId,
+    name: data.author.username?.trim() || undefined,
+    avatar: data.author.avatar?.trim() || undefined,
+    isBot: data.author.bot,
   };
   let member: Universal.GuildMember | undefined;
+  const nick = groupId && data.author.member_nickname?.trim();
+  // Satori 使用 nick，本地 SDK 的 session.author.nickname 还会读取 member.name。
+  if (nick && nick !== userId) member = { nick, name: nick };
   if (data.author.member_role)
   {
     user.role = data.author.member_role;
-    member = { roles: [{ id: data.author.member_role }] };
+    (member ??= {}).roles = [{ id: data.author.member_role }];
   }
   payload.user = user;
   payload.member = member;
@@ -509,6 +529,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     session.userId = input.d.openid;
   } else if (input.t === 'FRIEND_DEL')
   {
+    invalidateUsers(bot, input.d.openid);
     session.type = 'friend-deleted';
     session.timestamp = input.d.timestamp;
     session.userId = input.d.openid;
@@ -521,6 +542,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
   } else if (input.t === 'GROUP_DEL_ROBOT')
   {
     bot.groupInfoCache.delete(input.d.group_openid);
+    invalidateUsers(bot, undefined, input.d.group_openid);
     session.type = 'guild-removed';
     session.timestamp = input.d.timestamp * 1000;
     session.guildId = input.d.group_openid;
@@ -618,7 +640,13 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
   {
     return;
   }
-  await patchSessionUserName(bot, session);
+  if (input.t === 'GROUP_MEMBER_REMOVE')
+  {
+    invalidateUsers(bot, input.d.member_openid, input.d.group_openid);
+  } else if (input.t !== 'FRIEND_DEL')
+  {
+    await patchSessionUserName(bot, session);
+  }
   if (session.type === 'message')
   {
     logDebug(

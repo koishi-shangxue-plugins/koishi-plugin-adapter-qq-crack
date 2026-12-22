@@ -151,7 +151,7 @@ export const Config: Schema<Config> = Schema.intersect([
     endpoint: Schema.string().role('link').description('要连接的服务器地址。').default('https://api.bot.qq.com/'),
     manualAcknowledge: Schema.boolean().description('手动响应回调消息。').default(false),
     gatewayUrl: Schema.string().role('link').description('覆盖 WebSocket 地址。'),
-    userInfoApi: Schema.string().role("link").default("https://oiapi.net/api/Openid").description("API 接口地址"),
+    userInfoApi: Schema.string().role('link').description('可选的第三方昵称查询地址。留空仅使用 QQ 官方接口。填写后，官方查询失败时会向此地址发送 AppID 和 OpenID。'),
   }).description('进阶设置'),
   Schema.intersect([
     Schema.object({
