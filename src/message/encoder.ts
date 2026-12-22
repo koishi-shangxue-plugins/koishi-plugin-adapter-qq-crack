@@ -1,3 +1,4 @@
+import { getErrorCode } from '../internal/internal';
 import { canReply, GUILD_TIMEOUT, replyFields, validateTarget } from './reply';
 import * as QQ from '../types';
 import { imageSize } from 'image-size';
@@ -17,14 +18,6 @@ import { type MarkdownUpload, releaseMarkdownUploads, renderMarkdownImages } fro
 export const escapeMarkdown = (val: string) =>
   val
     .replace(/([\\`*_[\*_~`\]\-(#!>])/g, '\\$&');
-
-function getErrorCode(error: { response?: { data?: unknown; }; })
-{
-  const data = error.response?.data;
-  if (!data || typeof data !== 'object') return;
-  if ('err_code' in data && typeof data.err_code === 'number') return data.err_code;
-  if ('code' in data && typeof data.code === 'number') return data.code;
-}
 
 function getErrorMessage(error: { message?: string; response?: { data?: unknown; }; })
 {
@@ -189,7 +182,6 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
   private customRequest: QQMarkdownRequest;
   private customAutoStream = false;
   reference: string;
-  private retry = false;
   // 先文后图
   async flush()
   {
@@ -306,7 +298,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
         };
         if (hasFile)
         {
-          const direct = parentConfig.preferActiveDirectImage && !this.retry
+          const direct = parentConfig.preferActiveDirectImage
             && isSingleImage(this.session.elements)
             && !payload.content?.length && !this.reference && !this.passiveId && !this.passiveEventId;
           const source = this.file ? Buffer.from(await this.file.arrayBuffer()) : this.fileUrl;
@@ -366,14 +358,6 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
     {
       if (this.bot.http.isError(e))
       {
-        const code = getErrorCode(e);
-        if (code !== undefined && this.bot.parent.config.retryWhen.includes(code) && !this.retry && this.fileUrl)
-        {
-          this.bot.logger.warn('retry image sending');
-          this.retry = true;
-          await this.resolveFile(null, true);
-          return this.flush();
-        }
         if (useFormData)
         {
           this.bot.logger.warn(`POST ${endpoint} response: %o, trace id: %s`, e.response.data, e.response.headers.get('x-tps-trace-id'));
@@ -461,7 +445,6 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
     this.rows = [];
     this.customRequest = null;
     this.customAutoStream = false;
-    this.retry = false;
   }
 
   async audit(audit_id: string): Promise<QQ.MessageAudited>
@@ -881,19 +864,6 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
       {
         if (!this.bot.http.isError(e)) throw e;
         const code = getErrorCode(e);
-        if (!this.retry && code === 40054005 && typeof data.msg_seq === 'number')
-        {
-          data.msg_seq += 1;
-          this.bot.logger.warn('%s msg_seq duplicated, retry with msg_seq=%d', this.session.cid, data.msg_seq);
-          this.retry = true;
-          return send();
-        }
-        if (!this.retry && code !== undefined && this.bot.config.retryWhen.includes(code))
-        {
-          this.bot.logger.warn('%s retry message sending, code=%d', this.session.cid, code);
-          this.retry = true;
-          return send();
-        }
         if (!this.retry && this.bot.config.retryExpiredReplyAsActive && code === 40034005 && data.msg_id)
         {
           this.bot.logger.warn('%s passive send refused (code=%s), retry as active', this.session.cid, code);
@@ -1075,13 +1045,6 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
     } catch (e)
     {
       if (!this.bot.http.isError(e)) throw e;
-      const code = getErrorCode(e);
-      if (!this.retry && code !== undefined && this.bot.config.retryWhen.includes(code))
-      {
-        this.bot.logger.warn('%s retry file sending, code=%d', this.session.cid, code);
-        this.retry = true;
-        return this.sendFile(type, attrs);
-      }
       this.errors.push(createSendError(e));
     }
     this.retry = false;

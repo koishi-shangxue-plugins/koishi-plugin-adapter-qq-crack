@@ -2,6 +2,7 @@ import { Bot, Context, HTTP, SessionError, Universal } from 'koishi';
 import { WsClient } from '../transport/ws';
 import { QQGuildBot } from './guild';
 import { QQMessageEncoder } from '../message/encoder';
+import { getErrorCode } from '../internal/internal';
 import { GroupInternal } from '../internal';
 import { HttpServer } from '../transport/http';
 import { decodeGroupMember, decodeGroupChannel, decodeGroupGuild, decodeUser } from '../message/decode';
@@ -141,7 +142,19 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     await super.stop();
   }
 
-  async _ensureAccessToken()
+  private refreshing?: Promise<void>;
+
+  async refreshAuthorization(previous: string)
+  {
+    if (previous === this.http.config.headers.Authorization) await this._ensureAccessToken();
+  }
+
+  _ensureAccessToken()
+  {
+    return this.refreshing ??= this.requestAccessToken().finally(() => { this.refreshing = undefined; });
+  }
+
+  private async requestAccessToken()
   {
     try
     {
@@ -156,7 +169,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
       const expiresIn = typeof expires_in === 'string' ? Number(expires_in) : expires_in;
       if (!access_token || typeof expiresIn !== 'number' || !Number.isFinite(expiresIn))
       {
-        this.logger.warn(`POST https://bots.qq.com/app/getAppAccessToken response: %o, trace id: %s`, result.data, result.headers.get('x-tps-trace-id'));
+        this.logger.warn(`POST https://bots.qq.com/app/getAppAccessToken failed: %s, trace id: %s`, result.data.code, result.headers.get('x-tps-trace-id'));
         throw new Error(result.data.message || `failed to refresh access token: ${result.data.code ?? 'unknown code'}`);
       }
       this._token = access_token;
@@ -173,7 +186,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     } catch (e)
     {
       if (!this.ctx.http.isError(e) || !e.response) throw e;
-      this.logger.warn(`POST https://bots.qq.com/app/getAppAccessToken response: %o, trace id: %s`, e.response.data, e.response.headers.get('x-tps-trace-id'));
+      this.logger.warn(`POST https://bots.qq.com/app/getAppAccessToken failed: %s, trace id: %s`, e.response.status, e.response.headers.get('x-tps-trace-id'));
       throw e;
     }
   }
@@ -291,7 +304,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
         });
       } catch (error: any)
       {
-        const code = error?.response?.data?.code;
+        const code = getErrorCode(error);
         if (code === 40103011)
         {
           const tip = `移除群成员失败：机器人尚未在开放平台 WEB 管理端开启“移除群成员”权限 (code: 40103011)`;
@@ -382,7 +395,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
       await this.internal.deleteMessage(channelId, messageId);
     } catch (e)
     {
-      const code = Number(e.response?.data?.err_code ?? e.response?.data?.code);
+      const code = getErrorCode(e);
       if (code === 40064010) return; // 本机器人已撤回
       if (code === 40064009) throw new SessionError('消息已被其他成员撤回 (40064009)');
       throw e;

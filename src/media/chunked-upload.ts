@@ -1,3 +1,4 @@
+import { getErrorCode } from '../internal/internal';
 import * as crypto from 'node:crypto';
 import { QQBot } from '../bot';
 import * as QQ from '../types';
@@ -7,9 +8,7 @@ const MD5_10M_SIZE = 10002432;
 const PART_UPLOAD_TIMEOUT = 300_000;
 const PART_UPLOAD_MAX_RETRIES = 2;
 const PART_FINISH_MAX_RETRIES = 2;
-const PART_FINISH_RETRYABLE_CODES = new Set([40093001]);
 const PART_FINISH_RETRYABLE_DEFAULT_TIMEOUT_MS = 2 * 60 * 1000;
-const PART_FINISH_RETRYABLE_INTERVAL_MS = 1000;
 const MAX_CONCURRENT_PARTS = 10;
 const DEFAULT_CONCURRENT_PARTS = 1;
 
@@ -28,14 +27,6 @@ function formatFileSize(bytes: number): string
   if (bytes < 1024) return `${bytes}B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
-}
-
-function getErrorCode(error: { response?: { data?: unknown; }; }): number | undefined
-{
-  const data = error.response?.data;
-  if (!data || typeof data !== 'object') return;
-  if ('err_code' in data && typeof data.err_code === 'number') return data.err_code;
-  if ('code' in data && typeof data.code === 'number') return data.code;
 }
 
 async function putToPresignedUrl(
@@ -101,66 +92,23 @@ async function partFinishWithRetry(
   retryTimeoutMs?: number,
 ): Promise<void>
 {
-  let lastError: Error | null = null;
-  for (let attempt = 0; attempt <= PART_FINISH_MAX_RETRIES; attempt++)
+  const deadline = Date.now() + (retryTimeoutMs ?? PART_FINISH_RETRYABLE_DEFAULT_TIMEOUT_MS);
+  for (let attempt = 0; ; attempt++)
   {
     try
     {
-      await bot.getAccessToken();
-      if (isDirect)
-      {
-        await bot.internal.uploadPartFinishPrivate(targetId, data);
-      } else
-      {
-        await bot.internal.uploadPartFinishGuild(targetId, data);
-      }
+      if (isDirect) await bot.internal.uploadPartFinishPrivate(targetId, data);
+      else await bot.internal.uploadPartFinishGuild(targetId, data);
       return;
-    } catch (err)
+    } catch (error)
     {
-      lastError = err instanceof Error ? err : new Error(String(err));
-      const bizCode = getErrorCode(err as any);
-      if (bizCode !== undefined && PART_FINISH_RETRYABLE_CODES.has(bizCode))
-      {
-        const timeoutMs = retryTimeoutMs ?? PART_FINISH_RETRYABLE_DEFAULT_TIMEOUT_MS;
-        logDebug(bot.config, `[chunked-upload] PartFinish hit retryable bizCode=${bizCode}, entering persistent retry (timeout=${timeoutMs / 1000}s)...`);
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline)
-        {
-          try
-          {
-            await bot.getAccessToken();
-            if (isDirect)
-            {
-              await bot.internal.uploadPartFinishPrivate(targetId, data);
-            } else
-            {
-              await bot.internal.uploadPartFinishGuild(targetId, data);
-            }
-            return;
-          } catch (retryErr)
-          {
-            const retryBizCode = getErrorCode(retryErr as any);
-            if (retryBizCode === undefined || !PART_FINISH_RETRYABLE_CODES.has(retryBizCode))
-            {
-              throw retryErr;
-            }
-            const remaining = deadline - Date.now();
-            if (remaining <= 0) break;
-            const actualDelay = Math.min(PART_FINISH_RETRYABLE_INTERVAL_MS, remaining);
-            await new Promise(resolve => setTimeout(resolve, actualDelay));
-          }
-        }
-        throw new Error(`upload_part_finish persistent retry timed out after ${timeoutMs / 1000}s`);
-      }
-      if (attempt < PART_FINISH_MAX_RETRIES)
-      {
-        const delay = 1000 * Math.pow(2, attempt);
-        logDebug(bot.config, `[chunked-upload] PartFinish attempt ${attempt + 1} failed, retrying in ${delay}ms: ${lastError.message.slice(0, 200)}`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
+      const code = getErrorCode(error);
+      const retryable = code === 40093001 || (code >= 50000000 && code <= 59999999);
+      const delay = 1000 * 2 ** attempt + Math.floor(Math.random() * 250);
+      if (!retryable || attempt >= PART_FINISH_MAX_RETRIES || Date.now() + delay >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, delay));
     }
   }
-  throw lastError!;
 }
 
 async function runWithConcurrency(

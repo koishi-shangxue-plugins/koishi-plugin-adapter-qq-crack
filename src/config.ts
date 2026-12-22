@@ -126,7 +126,7 @@ export const Config: Schema<Config> = Schema.intersect([
     secret: Schema.string().description('机器人密钥（secret）。').role('secret'),
     type: Schema.union(['public', 'private'] as const).description('机器人类型。').default('private'),
     intents: Schema.bitset(QQ.Intents).description('需要订阅的机器人事件。').default(defaultIntents),
-    retryWhen: Schema.array(Number).description('发送消息遇到平台错误码时重试。').default([]),
+    retryWhen: Schema.array(Number).description('只读请求和带去重键的被动消息遇到 5xxxxxxx 服务端错误时最多重试两次。留空允许该范围全部错误，填写后仅重试其中指定的错误码。').default([]),
     retryExpiredReplyAsActive: Schema.boolean().default(false).description('群聊和私聊被动回复过期时，尝试主动发送一次。需要主动消息权限。'),
     protocol: Schema.union(['websocket', 'webhook']).description('选择要使用的协议。').default('websocket'),
   }),

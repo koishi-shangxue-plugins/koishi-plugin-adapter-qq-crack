@@ -1,5 +1,4 @@
 import type { Universal } from 'koishi';
-
 import { fromPrivateChannelId, isPrivateChannelId } from '../shared/channel';
 import type { DispatchPayload } from '../types';
 
@@ -25,7 +24,6 @@ export function validateTarget(session: Session | undefined, target: string)
     && (source?.t === 'GROUP_AT_MESSAGE_CREATE' || source?.t === 'GROUP_MESSAGE_CREATE');
   if (!sameTarget && !crossReply && session?.platform === 'qq') throw new Error('QQ 回复目标与来源不符，请勿传入其他会话');
   if (crossReply && !canReply(session)) throw new Error('群消息私聊回复已过期或缺少消息 ID');
-
 }
 
 // 群内、私聊回复同一条消息时共用源会话的序号。重试复用已经生成的请求。

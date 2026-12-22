@@ -21,6 +21,7 @@ function formatRequestConfigForLog(config: HTTP.RequestConfig): HTTP.RequestConf
 interface AuthorizationBot extends Bot
 {
   prepareRequestAuthorization: () => Promise<void>;
+  refreshAuthorization?: (previous: string) => Promise<void>;
 }
 
 function hasAuthorizationHook(bot: Bot): bot is AuthorizationBot
@@ -37,6 +38,21 @@ function getAuthorizationHost(bot: Bot)
   {
     return target.parent;
   }
+}
+
+export function getErrorCode(error: { response?: { data?: unknown; }; })
+{
+  const data = error?.response?.data as { err_code?: number; code?: number; };
+  const code = Number(data?.err_code ?? data?.code);
+  return Number.isFinite(code) ? code : undefined;
+}
+
+// 只在服务端明确拒绝时重放请求。对发送操作必须已有可复用的去重键。
+function canReplay(method: string, data: unknown)
+{
+  if (method === 'GET') return true;
+  const body = data as { msg_id?: string; msg_seq?: number; };
+  return !!body?.msg_id && Number.isInteger(body.msg_seq);
 }
 
 export class Internal
@@ -97,20 +113,39 @@ export class Internal
             }
             const http = this.http();
             const startTime = Date.now();
-            try
+            let refreshed = false;
+            let retries = 0;
+            while (true)
             {
-              if (isDebugEnabled(this.bot))
+              const previous = http.config.headers?.Authorization as string;
+              try
               {
-                logDebug(this.bot, `${method} ${url} request: %o`, formatRequestConfigForLog(config));
+                if (isDebugEnabled(this.bot))
+                {
+                  logDebug(this.bot, `${method} ${url} request: %o`, formatRequestConfigForLog(config));
+                }
+                const response = await http(url, { ...config, method });
+                logDebug(this.bot, `${method} ${url} response (%dms): %o, trace id: %s`, Date.now() - startTime, response.data, response.headers.get('x-tps-trace-id'));
+                return response.data;
+              } catch (error)
+              {
+                if (!http.isError(error) || !error.response) throw error;
+                const code = getErrorCode(error);
+                const trace = error.response.headers.get('x-tps-trace-id') || error.response.data?.trace_id;
+                logDebug(this.bot, `${method} ${url} failed (%dms), code: %s, trace id: %s`, Date.now() - startTime, code, trace);
+                if (code === 40011027 && !refreshed && authorizationHost?.refreshAuthorization)
+                {
+                  refreshed = true;
+                  await authorizationHost.refreshAuthorization(previous);
+                  continue;
+                }
+                if (!(code >= 50000000 && code <= 59999999) || !canReplay(method, config.data)) throw error;
+                const allowed = authorizationHost?.config.retryWhen as number[] | undefined;
+                if (allowed?.length && !allowed.includes(code)) throw error;
+                if (retries >= 2) throw error;
+                const delay = 1000 * 2 ** retries++ + Math.floor(Math.random() * 250);
+                await new Promise(resolve => setTimeout(resolve, delay));
               }
-              const response = await http(url, { ...config, method });
-              logDebug(this.bot, `${method} ${url} response (%dms): %o, trace id: %s`, Date.now() - startTime, response.data, response.headers.get('x-tps-trace-id'));
-              return response.data;
-            } catch (error)
-            {
-              if (!http.isError(error) || !error.response) throw error;
-              logDebug(this.bot, `${method} ${url} response (%dms): %o, trace id: %s`, Date.now() - startTime, error.response.data, error.response.headers.get('x-tps-trace-id'));
-              throw error;
             }
           };
         }
