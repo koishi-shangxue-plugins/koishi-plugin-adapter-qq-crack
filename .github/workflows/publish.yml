@@ -79,7 +79,8 @@ jobs:
       - name: Build plugin
         run: |
           npm install --workspaces=false --no-save --package-lock=false --ignore-scripts --legacy-peer-deps --no-audit --no-fund typescript@5.9.3 esbuild@0.25.12 dumble@0.2.3 @types/node@24 koishi@4.18.11
-          node_modules/.bin/tsc -p tsconfig.json --noCheck --declaration --emitDeclarationOnly
+          node --test test/qq.test.cjs
+          node_modules/.bin/tsc -p tsconfig.json --declaration --emitDeclarationOnly
           node_modules/.bin/dumble
       - name: Inspect package contents
         run: |
@@ -87,8 +88,10 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs')
           const dir = process.env.RUNNER_TEMP
-          const [pack] = require(dir + '/pack.json')
+          const result = require(dir + '/pack.json')
           const pkg = require('./package.json')
+          const pack = Array.isArray(result) ? result[0] : result[pkg.name]
+          if (pack?.name !== pkg.name || pack.version !== pkg.version) throw Error('Unexpected npm pack result')
           const paths = new Set(pack.files.map(f => f.path))
           const required = [pkg.main, pkg.types || pkg.typings]
           for (const file of required.filter(Boolean)) {
