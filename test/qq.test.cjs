@@ -88,6 +88,18 @@ test('partial private profiles and concurrent refresh do not replace newer push 
   assert.equal((await bot.getUser('u')).avatar, 'newer')
 })
 
+test('avatar-only push survives a failed lookup, then merges a name-only push', async t => {
+  const bot = setup(t)
+  bot.internal.getGroupMember = async () => { throw new Error('denied') }
+  bot.internal.getUserInfo = async () => { throw new Error('not a friend') }
+  const a = await adaptSession(bot, message({ username: 'u', avatar: 'official' }))
+  assert.equal(a.event.user.avatar, 'official')
+  assert.equal(a.event.user.name, undefined)
+  const b = await adaptSession(bot, message())
+  assert.equal(b.event.user.avatar, 'official')
+  assert.equal(b.event.user.name, 'Alice')
+})
+
 test('member pagination maps Satori fields, permission failures propagate', async t => {
   const bot = setup(t)
   const member = { member_openid: 'u', username: 'Alice', member_role: 'admin', joined_at: '2026-01-01T00:00:00Z' }

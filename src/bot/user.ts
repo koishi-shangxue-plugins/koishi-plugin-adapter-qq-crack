@@ -9,7 +9,7 @@ const FAILED_FETCH_COOLDOWN_MAX_MS = 60_000;
 
 interface CachedUserName
 {
-  name: string;
+  name?: string;
   avatar?: string;
   expiresAt: number;
 }
@@ -112,7 +112,7 @@ class UserNameStore
     bot.ctx.on('dispose', () => this.dispose());
   }
 
-  private setCached(key: string, name: string, avatar?: string)
+  private setCached(key: string, name?: string, avatar?: string)
   {
     const ttlMs = this.bot.getCacheTtlMs();
     if (this.disposed || ttlMs <= 0) return;
@@ -120,7 +120,7 @@ class UserNameStore
     avatar ||= this.cache.get(key)?.avatar;
     this.cache.delete(key);
     this.cache.set(key, { name, avatar, expiresAt: Date.now() + ttlMs });
-    this.failedFetches.delete(key);
+    if (name) this.failedFetches.delete(key);
     if (this.cache.size > USERNAME_CACHE_MAX_SIZE)
     {
       this.cache.delete(this.cache.keys().next().value);
@@ -326,9 +326,9 @@ class UserNameStore
     const key = userCacheKey(userId, guildId);
     const cacheEnabled = this.bot.getCacheTtlMs() > 0;
     const cached = cacheEnabled ? this.cache.get(key) : undefined;
-    if (cached && cached.expiresAt > Date.now()) return cached;
+    if (cached?.name && cached.expiresAt > Date.now()) return cached;
 
-    if (cached && !this.bot.shouldFetchCacheImmediately())
+    if (cached?.name && !this.bot.shouldFetchCacheImmediately())
     {
       void this.fetchUpstream(userId, guildId).catch(error => this.bot.logger.warn(error));
       return cached;
@@ -358,7 +358,7 @@ class UserNameStore
       return;
     }
     const info = await this.resolveInfo(userId, guildId);
-    if (session.event.user?.avatar && info.name) this.setCached(userCacheKey(userId, guildId), info.name, session.event.user.avatar);
+    if (session.event.user?.avatar) this.setCached(userCacheKey(userId, guildId), info.name, session.event.user.avatar);
     applyUserInfoToSession(session, userId, info.name, avatar || info.avatar || fallback);
   }
 
