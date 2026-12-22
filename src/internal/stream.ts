@@ -1,3 +1,4 @@
+import type { QQBot } from '../bot';
 import type { Universal } from 'koishi';
 import type { Message } from '../types';
 import { GroupInternal } from './internal';
@@ -30,7 +31,12 @@ GroupInternal.prototype.sendPrivateStreamMessage = function (userId, data)
     if (data.input_state !== 20) throw new Error('只有最终状态 20 可发送自动建议');
     checkSuggestions(data.suggest_prompt);
   }
-  return sendPart.call(this, userId, data);
+  return sendPart.call(this, userId, data).then((response) =>
+  {
+    const bot = this.getBot() as QQBot;
+    bot.messageReferences.register(toPrivateChannelId(userId), response.id, response.ext_info?.ref_idx);
+    return response;
+  });
 };
 
 GroupInternal.prototype.sendPrivateStream = async function (userId, parts, options)
@@ -56,7 +62,7 @@ GroupInternal.prototype.sendPrivateStream = async function (userId, parts, optio
       stream_msg_id: id,
       suggest_prompt: input_state === 20 ? prompts : undefined,
     });
-    id ||= response.id;
+    id = response.id || id;
     if (!id) throw new Error('QQ 流式首片未返回消息 ID');
     index++;
   };

@@ -1,12 +1,15 @@
 import * as QQ from '../types';
 import { GroupInternal } from '.';
+import { checkSuggestions } from '../message/suggestions';
 import type { QQBot } from '../bot';
 
 declare module './internal' {
   interface GroupInternal
   {
-    sendMessage(channel_id: string, data: QQ.Message.Request): Promise<QQ.Message.SendResponse>;
-    sendPrivateStreamMessage(openid: string, data: QQ.Message.PrivateStreamRequest): Promise<{ id: string; timestamp: string; }>;
+    sendMessage(channel_id: string, data: Omit<QQ.Message.Request, 'suggest_prompt'>): Promise<QQ.Message.SendResponse>;
+    sendPrivateStreamMessage(openid: string, data: QQ.Message.PrivateStreamRequest): Promise<{
+      id: string; timestamp: string; ext_info?: { ref_idx?: string; };
+    }>;
     sendPrivateMessage(openid: string, data: QQ.Message.Request): Promise<QQ.Message.SendResponse>;
     sendFilePrivate(openid: string, data: QQ.Message.File.Request): Promise<QQ.Message.File.Response>;
     sendFileGuild(group_openid: string, data: QQ.Message.File.Request): Promise<QQ.Message.File.Response>;
@@ -213,6 +216,26 @@ GroupInternal.prototype.getJoinRequestList = async function (this: GroupInternal
     bot.registerJoinRequest(group_openid, item.member_openid, item.join_request_id);
   }
   return result;
+};
+
+const sendGroup = GroupInternal.prototype.sendMessage;
+const sendDirect = GroupInternal.prototype.sendPrivateMessage;
+
+GroupInternal.prototype.sendMessage = function (this: GroupInternal, target, data)
+{
+  if ('suggest_prompt' in data && data.suggest_prompt != null) throw new Error('自动建议仅支持 QQ 单聊');
+  return sendGroup.call(this, target, data);
+};
+
+GroupInternal.prototype.sendPrivateMessage = function (this: GroupInternal, target, data)
+{
+  if (data.suggest_prompt != null)
+  {
+    if (data.msg_type !== QQ.Message.Type.TEXT && data.msg_type !== QQ.Message.Type.MARKDOWN)
+      throw new Error('自动建议仅支持单聊文本和 Markdown');
+    checkSuggestions(data.suggest_prompt);
+  }
+  return sendDirect.call(this, target, data);
 };
 
 const queryAnnouncements = GroupInternal.prototype.getGroupAnnouncements;
