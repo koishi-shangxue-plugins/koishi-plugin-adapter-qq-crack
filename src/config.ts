@@ -204,7 +204,7 @@ export const Config: Schema<Config> = Schema.intersect([
       Schema.const('group').description('群聊'),
       Schema.const('guild').description('频道'),
     ])).role('checkbox').description('选择使用原生 Markdown 流式发送纯文本消息的会话类型。').default([]),
-    useMarkdownIfAt: Schema.boolean().description('在包含 `<at>` 元素时使用 Markdown 格式，禁用将忽略 `<at>` 元素。').default(true),
+    useMarkdownIfAt: Schema.boolean().description('群聊提及单个用户时使用 Markdown。禁用时纯文本忽略单人提及，全体提及仍按显式元素发送。').default(true),
     userNameCacheTTL: Schema.number().min(0).default(600).description('内存缓存过期时间（秒），同时作用于用户名与群/频道信息（getGuild / getChannel）；设为 0 表示禁用缓存（始终向上游获取）。'),
     fetchUserNameImmediately: Schema.boolean().default(false).description('是否在缓存到期后立即同步向上游获取最新信息（作用于用户名及 getGuild / getChannel）。开启后可能会短暂阻塞消息，导致消息接收产生延迟；关闭时缓存过期会先使用旧缓存并在后台异步更新（全新记录仍会先查询后写入缓存）。'),
     loggerinfo: Schema.boolean().default(false).description('调试模式').experimental(),

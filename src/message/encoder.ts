@@ -1258,20 +1258,20 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
       await this.flush();
     } else if (type === 'text')
     {
-      this.content += this.useMarkdown ? escapeMarkdown(attrs.content) : attrs.content;
+      // 直接透传普通文本中的 QQ 控制标签可能产生意外通知。
+      const text = String(attrs.content).replace(/<(?=qqbot-at-(?:everyone|user)\b)/gi, '&lt;');
+      this.content += this.useMarkdown ? escapeMarkdown(text) : text;
     } else if (type === 'at')
     {
-      if (!this.useMarkdown)
-        if (this.bot.config.useMarkdownIfAt)
-          this.useMarkdown = true;
-        else return;
-      switch (attrs.type)
+      if (this.session.isDirect) return;
+      this.plainTextOnly = false;
+      if (attrs.type === 'all')
       {
-        case 'all':
-          this.content += `@everyone`;
-          break;
-        default:
-          this.content += `<@${attrs.id}>`;
+        this.content += '<qqbot-at-everyone />';
+      } else if (attrs.id && /^[a-zA-Z0-9_-]+$/.test(attrs.id))
+      {
+        if (!this.useMarkdown && !this.bot.config.useMarkdownIfAt) return;
+        this.appendMarkdown(`<qqbot-at-user id="${attrs.id}" />`);
       }
     } else if (type === 'quote')
     {
