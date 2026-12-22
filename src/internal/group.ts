@@ -6,6 +6,7 @@ declare module './internal' {
   interface GroupInternal
   {
     sendMessage(channel_id: string, data: QQ.Message.Request): Promise<QQ.Message.SendResponse>;
+    sendPrivateStreamMessage(openid: string, data: QQ.Message.PrivateStreamRequest): Promise<{ id: string; timestamp: string; }>;
     sendPrivateMessage(openid: string, data: QQ.Message.Request): Promise<QQ.Message.SendResponse>;
     sendFilePrivate(openid: string, data: QQ.Message.File.Request): Promise<QQ.Message.File.Response>;
     sendFileGuild(group_openid: string, data: QQ.Message.File.Request): Promise<QQ.Message.File.Response>;
@@ -86,6 +87,9 @@ GroupInternal.define(false, {
   },
   '/v2/groups/{channel.id}/messages/{message.id}': {
     DELETE: 'deleteMessage',
+  },
+  '/v2/users/{user.id}/stream_messages': {
+    POST: 'sendPrivateStreamMessage',
   },
   '/v2/users/{user.id}/messages': {
     POST: 'sendPrivateMessage',

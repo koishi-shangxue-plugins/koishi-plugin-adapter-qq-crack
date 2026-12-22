@@ -1,3 +1,4 @@
+import { checkSuggestions } from './suggestions';
 import { getErrorCode } from '../internal/internal';
 import { canReply, GUILD_TIMEOUT, replyFields, validateTarget } from './reply';
 import * as QQ from '../types';
@@ -1161,6 +1162,20 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
   async visit(element: h)
   {
     const { type, attrs, children } = element;
+
+    if (type === 'qq:suggest')
+    {
+      if (!this.session.isDirect) throw new Error('自动建议仅支持 QQ 单聊');
+      const content = extractMarkdownText(children);
+      if (!content.trim()) throw new Error('自动建议需要正文');
+      const prompts = checkSuggestions(Array.isArray(attrs.prompts) ? attrs.prompts.map(text => ({ text })) : []);
+      await this.flush();
+      this.customRequest = attrs.markdown
+        ? { msg_type: QQ.Message.Type.MARKDOWN, markdown: { content }, suggest_prompt: prompts }
+        : { msg_type: QQ.Message.Type.TEXT, content, suggest_prompt: prompts };
+      await this.flush();
+      return;
+    }
 
     if (type === 'markdown')
     {

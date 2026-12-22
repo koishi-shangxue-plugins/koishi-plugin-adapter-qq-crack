@@ -543,6 +543,8 @@ export namespace Message
     keyboard?: Partial<MessageKeyboard>;
     ark?: Ark;
     card?: MessageCard;
+    /** 仅单聊文本和 Markdown 支持。 */
+    suggest_prompt?: SuggestPrompt[];
     // image?: unknown
     message_reference?: {
       message_id: string;
@@ -553,6 +555,26 @@ export namespace Message
     msg_seq?: number;
     stream?: Stream;
     media?: Partial<File.Response>;
+  }
+
+  export interface SuggestPrompt
+  {
+    text: string;
+  }
+
+  export interface PrivateStreamRequest
+  {
+    input_mode?: 'append' | 'replace';
+    input_state: 1 | 10 | 11 | 20;
+    index: number;
+    content_type?: 'text' | 'markdown';
+    content_raw: string;
+    stream_msg_id?: string;
+    msg_id?: string;
+    event_id?: string;
+    msg_seq?: number;
+    is_wakeup?: boolean;
+    suggest_prompt?: SuggestPrompt[];
   }
 
   export interface ResponseBase extends Message
