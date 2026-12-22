@@ -190,9 +190,16 @@ function decodeAttachment(attachment: QQ.Attachment | NonNullable<QQ.UserMessage
   }
   if (attachment.content_type === 'voice')
   {
-    return h.audio(attachment.url);
+    const wavUrl = (attachment as { voice_wav_url?: string }).voice_wav_url;
+    const asr = (attachment as { asr_refer_text?: string }).asr_refer_text;
+    return h.audio(attachment.url, {
+      ...(attachment.filename ? { filename: attachment.filename } : {}),
+      ...(attachment.size ? { size: attachment.size } : {}),
+      ...(wavUrl ? { wavUrl } : {}),
+      ...(asr ? { asr } : {}),
+    });
   }
-  if (attachment.content_type === 'video')
+  if (attachment.content_type === 'video' || attachment.content_type.startsWith('video/'))
   {
     return h.video(attachment.url);
   }
