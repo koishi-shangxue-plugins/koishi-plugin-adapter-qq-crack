@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { Context, h } = require('koishi')
+const { Context, h, SessionError } = require('koishi')
 const { buildSync } = require('esbuild')
 const { resolve } = require('node:path')
 
@@ -151,6 +151,26 @@ test('group to private keeps user target and prevents implicit everyone pings', 
   assert.equal(calls[1].msg_id, 'mid')
   assert.equal(calls[1].msg_seq, 2)
   assert.ok(!calls[2].content.includes('<qqbot-at-everyone'))
+})
+
+test('member removal reports QQ restrictions and preserves unknown errors', async t => {
+  const bot = setup(t)
+  t.mock.method(bot.logger, 'warn', () => {})
+  for (const [data, reason] of [
+    [{ err_code: 40104002 }, /机器人或操作者自身不可被移除.*40104002/],
+    [{ code: '40103011' }, /开放平台.*40103011/],
+    [{ code: 40103012 }, /群主.*40103012/],
+  ]) {
+    bot.internal.batchRemoveGroupMembers = async () => { throw { response: { data } } }
+    await assert.rejects(bot.kickGuildMember('g', 'u'), error => {
+      assert.ok(error instanceof SessionError)
+      assert.match(error.message, reason)
+      return true
+    })
+  }
+  const unexpected = new Error('unexpected')
+  bot.internal.batchRemoveGroupMembers = async () => { throw unexpected }
+  await assert.rejects(bot.kickGuildMembers('g', ['u']), error => error === unexpected)
 })
 
 test('a failed group recall cannot delete a private message', async t => {

@@ -15,6 +15,11 @@ import { TtlCache } from '../shared/cache';
 import { resolveCachedUser } from './user';
 
 const DEFAULT_CACHE_TTL_SEC = 600;
+const REMOVE_MEMBER_ERRORS = new Map<number, string>([
+  [40103011, '机器人尚未在开放平台 WEB 管理端开启“移除群成员”权限'],
+  [40103012, '群主尚未在手机 QQ 群设置中授权机器人“移除群成员”权限'],
+  [40104002, '机器人或操作者自身不可被移除'],
+]);
 
 interface JoinRequestCache
 {
@@ -307,18 +312,11 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
       } catch (error: any)
       {
         const code = getErrorCode(error);
-        if (code === 40103011)
-        {
-          const tip = `移除群成员失败：机器人尚未在开放平台 WEB 管理端开启“移除群成员”权限 (code: 40103011)`;
-          this.logger.warn(`群 ${guildId} ${tip}`);
-          throw new SessionError(`操作失败：机器人尚未在开放平台 WEB 管理端开启“移除群成员”权限 (code: 40103011)`);
-        } else if (code === 40103012)
-        {
-          const tip = `移除群成员失败：群主尚未在手机 QQ 群设置中授权机器人“移除群成员”权限 (code: 40103012)`;
-          this.logger.warn(`群 ${guildId} ${tip}`);
-          throw new SessionError(`操作失败：群主尚未在手机 QQ 群设置中授权机器人“移除群成员”权限 (code: 40103012)`);
-        }
-        throw error;
+        const reason = REMOVE_MEMBER_ERRORS.get(code);
+        if (!reason) throw error;
+        const tip = `${reason} (code: ${code})`;
+        this.logger.warn(`群 ${guildId} 移除群成员失败：${tip}`);
+        throw new SessionError(`操作失败：${tip}`);
       }
     }
   }
