@@ -59,8 +59,8 @@ export enum Intents
   /**
    * - C2C_MESSAGE_CREATE 用户在单聊发送消息给机器人
    * - GROUP_AT_MESSAGE_CREATE 用户在群聊 @ 机器人发送消息
-   * - GROUP_MSG_RECEIVE 群聊消息接收开启
-   * - GROUP_MSG_REJECT 群聊消息接收关闭
+   * - GROUP_BOT_RECV_SCOPE_CHANGE、GROUP_BOT_PROACTIVE_MSG_CHANGE 接收范围及主动消息
+   * - GROUP_MEMBER_ROLE_CHANGE、GROUP_BOT_PERMISSION_CHANGE 角色及管理员权限
    */
   GROUP_AND_C2C_EVENT = 1 << 25,
   /**
@@ -188,7 +188,29 @@ export interface GatewayEvents
   GROUP_JOIN_REQUEST: GroupJoinRequestEvent;
   GROUP_ADD_ROBOT: GroupEvent;
   GROUP_DEL_ROBOT: GroupEvent;
+  GROUP_BOT_RECV_SCOPE_CHANGE: GroupEvent & {
+    bot_openid: string;
+    recv_msg_setting: BotGroupState['recv_msg_setting'];
+    previous_recv_msg_setting: BotGroupState['recv_msg_setting'];
+  };
+  GROUP_BOT_PROACTIVE_MSG_CHANGE: GroupEvent & {
+    bot_openid: string;
+    allow_proactive_msg: boolean;
+    previous_allow_proactive_msg: boolean;
+  };
+  GROUP_BOT_PERMISSION_CHANGE: GroupEvent & {
+    bot_openid: string;
+    changes: { permission: BotPermission['permission']; enabled: boolean; }[];
+  };
+  GROUP_MEMBER_ROLE_CHANGE: GroupEvent & {
+    member_openid: string;
+    member_role: GroupMember['member_role'];
+    previous_member_role: GroupMember['member_role'];
+    admin_permissions?: BotPermission[];
+  };
+  /** @deprecated 使用 GROUP_BOT_RECV_SCOPE_CHANGE */
   GROUP_MSG_REJECT: GroupEvent;
+  /** @deprecated 使用 GROUP_BOT_RECV_SCOPE_CHANGE */
   GROUP_MSG_RECEIVE: GroupEvent;
   FRIEND_ADD: UserEvent;
   FRIEND_DEL: UserEvent;
@@ -1641,16 +1663,17 @@ export enum ChatType
 {
   GROUP = 1,
   DIRECT = 2,
-  CHANNEL = 3
+  CHANNEL = 0,
+  LEGACY_CHANNEL = 3
 }
 
 export interface Interaction
 {
   /** 平台方事件 ID，可以用于被动消息发送 */
   id: string;
-  /** 按钮事件固定是 11 */
-  type: 11;
-  // chat_type: number
+  /** 11 按钮、12 快捷菜单、13 消息反馈。其他类型仅透传。 */
+  type: number;
+  scene?: 'c2c' | 'group' | 'guild';
   /** 消息生产时间 */
   timestamp: string;
   /** 频道的 openid */
@@ -1661,10 +1684,14 @@ export interface Interaction
   group_openid: string;
   user_openid: string;
   group_member_openid: string;
-  /** 目前只有群和单聊有该字段，1 群聊，2 单聊，后续加入 3 频道 */
+  /** 0 频道、1 群聊、2 单聊，兼容旧频道值 3 */
   chat_type: ChatType;
   data: {
+    type?: number;
     resolved: {
+      message_id?: string;
+      feedback_opt?: 'LIKE' | 'UNLIKE';
+      checked?: number;
       /** 操作按钮的data字段值 */
       button_data: string;
       /** 操作按钮的id字段值 */
@@ -1700,10 +1727,31 @@ export interface GroupInfo
   group_class_text: string;
   group_tags: string[];
   group_member_num: number;
+  owner_openid?: string;
+  owner_union_openid?: string;
+}
+
+export interface GroupAnnouncement
+{
+  type: 'announcement' | 'instruction';
+  content: string;
+  publish_time: string;
+  pinned: boolean;
+  publisher_openid: string;
+  publisher_name: string;
+  read_count: number;
+  images: string[];
+}
+
+export interface BotPermission
+{
+  permission: 'remove_member' | 'recall_others_message' | 'at_all_members';
+  group_authorized: boolean;
 }
 
 export interface BotGroupState
 {
+  admin_permissions?: BotPermission[];
   member_openid: string;
   joined_at: string;
   allow_proactive_msg: boolean;

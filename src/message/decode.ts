@@ -425,6 +425,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
 
   if (!['GROUP_AT_MESSAGE_CREATE', 'GROUP_MESSAGE_CREATE', 'GROUP_MEMBER_ADD', 'GROUP_MEMBER_UPDATE', 'GROUP_MEMBER_REMOVE',
     'C2C_MESSAGE_CREATE', 'FRIEND_ADD', 'FRIEND_DEL', 'GROUP_ADD_ROBOT', 'GROUP_DEL_ROBOT', 'INTERACTION_CREATE',
+    'GROUP_BOT_RECV_SCOPE_CHANGE', 'GROUP_BOT_PROACTIVE_MSG_CHANGE', 'GROUP_BOT_PERMISSION_CHANGE', 'GROUP_MEMBER_ROLE_CHANGE',
     'GROUP_JOIN_REQUEST', 'GROUP_MSG_RECEIVE', 'GROUP_MSG_REJECT'].includes(input.t))
   {
     session = bot.guildBot.session();
@@ -535,6 +536,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     session.userId = input.d.openid;
   } else if (input.t === 'GROUP_ADD_ROBOT')
   {
+    bot.groupStateCache.delete(input.d.group_openid);
     session.type = 'guild-added';
     session.timestamp = input.d.timestamp * 1000;
     session.guildId = input.d.group_openid;
@@ -542,11 +544,34 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
   } else if (input.t === 'GROUP_DEL_ROBOT')
   {
     bot.groupInfoCache.delete(input.d.group_openid);
+    bot.groupStateCache.delete(input.d.group_openid);
     invalidateUsers(bot, undefined, input.d.group_openid);
     session.type = 'guild-removed';
     session.timestamp = input.d.timestamp * 1000;
     session.guildId = input.d.group_openid;
     session.operatorId = input.d.op_member_openid;
+  } else if (input.t === 'GROUP_BOT_RECV_SCOPE_CHANGE' || input.t === 'GROUP_BOT_PROACTIVE_MSG_CHANGE'
+    || input.t === 'GROUP_BOT_PERMISSION_CHANGE' || input.t === 'GROUP_MEMBER_ROLE_CHANGE')
+  {
+    // 通知可能只含部分权限且乱序到达。失效后按需拉取完整状态，避免跨群覆盖。
+    bot.groupStateCache.delete(input.d.group_openid);
+    if (input.t === 'GROUP_BOT_PROACTIVE_MSG_CHANGE' || input.t === 'GROUP_BOT_PERMISSION_CHANGE') return;
+    session.timestamp = input.d.timestamp * 1000;
+    session.guildId = session.channelId = input.d.group_openid;
+    session.isDirect = false;
+    session.operatorId = input.d.op_member_openid;
+    if (input.t === 'GROUP_MEMBER_ROLE_CHANGE')
+    {
+      session.type = 'guild-member-updated';
+      const self = input.d.member_openid === bot.selfOpenid;
+      session.event.user = self ? { ...bot.user } : { id: input.d.member_openid };
+      session.event.member = { user: session.event.user, roles: [{ id: input.d.member_role }] };
+      if (input.d.member_role === 'owner' || input.d.previous_member_role === 'owner') bot.groupInfoCache.delete(session.guildId);
+    } else
+    {
+      session.type = 'group-bot-recv-scope-change';
+    }
+    return session;
   } else if (input.t === 'GROUP_MSG_RECEIVE' || input.t === 'GROUP_MSG_REJECT')
   {
     session.type = {
@@ -583,6 +608,15 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
     bot.registerJoinRequest(input.d.group_openid, input.d.member_openid, input.d.join_request_id);
   } else if (input.t === 'INTERACTION_CREATE')
   {
+    const kind = input.d.type ?? input.d.data?.type;
+    if (kind !== 11 && kind !== 12) return;
+    if (!bot.config.manualAcknowledge && input.d.id)
+    {
+      bot.internal.acknowledgeInteraction(input.d.id, { code: 0 }).catch(error =>
+        logDebug(bot, 'interaction ack failed: %s', error.response?.status));
+    }
+    // 快捷菜单不是按钮，不把未知的回调内容执行为指令。
+    if (kind === 12 || !input.d.data?.resolved?.button_id) return;
     session.type = 'interaction/button';
     session.userId = input.d.group_member_openid ?? input.d.user_openid ?? input.d.data.resolved.user_id;
     if (input.d.chat_type === QQ.ChatType.GROUP)
@@ -590,7 +624,7 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
       session.guildId = input.d.group_openid;
       session.channelId = input.d.group_openid;
       session.isDirect = false;
-    } else if (input.d.chat_type === QQ.ChatType.CHANNEL)
+    } else if (input.d.chat_type === QQ.ChatType.CHANNEL || input.d.chat_type === QQ.ChatType.LEGACY_CHANNEL)
     {
       session.channelId = input.d.channel_id;
       session.isDirect = false; // ?
@@ -604,11 +638,6 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
       // @ts-ignore
       data: input.d.data.resolved.button_data,
     };
-    // session.messageId = input.d.id // event_id is not supported for sending message
-
-    // {message: 'get header appid failed', code: 630006}
-    // {"message":"check app privilege not pass","code":11253
-    if (!bot.config.manualAcknowledge) bot.internal.acknowledgeInteraction(input.d.id, { code: 0 }).catch(() => { });
   } else if (input.t === 'GROUP_MEMBER_ADD' || input.t === 'GROUP_MEMBER_REMOVE' || input.t === 'GROUP_MEMBER_UPDATE'
     || input.t === 'GUILD_MEMBER_ADD' || input.t === 'GUILD_MEMBER_DELETE' || input.t === 'GUILD_MEMBER_UPDATE')
   {

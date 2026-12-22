@@ -41,6 +41,9 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
   public guildBot: QQGuildBot<C>;
   public selfOpenid?: string;
   readonly messageReferences = new MessageReferenceCache();
+  readonly groupStateCache = new TtlCache<QQ.BotGroupState>(
+    'botGroupState', this, () => this.getCacheTtlMs(), () => true,
+  );
   readonly groupInfoCache: TtlCache<QQ.GroupInfo>;
 
   internal: GroupInternal;
@@ -129,6 +132,7 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
     this._disposeTokenRefresh?.();
     this.menuManager?.dispose();
     this.groupInfoCache.dispose();
+    this.groupStateCache.dispose();
     this.joinRequestMap.clear();
     if (this.guildBot)
     {
@@ -222,13 +226,8 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
 
   async refreshBotGroupState(guildId: string): Promise<QQ.BotGroupState>
   {
-    const state = await this.internal.getBotGroupState(guildId);
-    if (state?.member_role)
-    {
-      this.user ??= { id: this.selfId };
-      (this.user as Universal.User & { role?: string }).role = state.member_role;
-    }
-    return state;
+    this.groupStateCache.delete(guildId);
+    return this.internal.getCachedBotGroupState(guildId);
   }
 
   async createDirectChannel(id: string)

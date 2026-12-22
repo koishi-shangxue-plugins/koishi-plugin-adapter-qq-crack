@@ -24,6 +24,11 @@ declare module './internal' {
     deletePrivateMessage(userid: string, message_id: string): Promise<any>;
     getUserInfo(user_openid: string): Promise<QQ.UserInfo>;
     getGroupInfo(group_openid: string): Promise<QQ.GroupInfo>;
+    getGroupAnnouncements(group_openid: string, params?: { cursor?: string; limit?: number; }): Promise<{
+      announces: QQ.GroupAnnouncement[];
+      next_cursor?: string;
+    }>;
+    getCachedBotGroupState(group_openid: string): Promise<QQ.BotGroupState>;
     getBotGroupState(group_openid: string): Promise<QQ.BotGroupState>;
     getGroupMembers(group_openid: string, params?: Partial<{
       cursor: string;
@@ -118,6 +123,9 @@ GroupInternal.define(false, {
   '/v2/groups/{group.openid}/info': {
     GET: 'getGroupInfo',
   },
+  '/v2/groups/{group.openid}/announces': {
+    GET: 'getGroupAnnouncements',
+  },
   '/v2/groups/{group.openid}/bot_state': {
     GET: 'getBotGroupState',
   },
@@ -201,4 +209,18 @@ GroupInternal.prototype.getJoinRequestList = async function (this: GroupInternal
     bot.registerJoinRequest(group_openid, item.member_openid, item.join_request_id);
   }
   return result;
+};
+
+const queryAnnouncements = GroupInternal.prototype.getGroupAnnouncements;
+
+GroupInternal.prototype.getGroupAnnouncements = function (this: GroupInternal, groupId, params = {})
+{
+  const limit = Math.min(50, Math.max(1, Math.trunc(params.limit || 10)));
+  return queryAnnouncements.call(this, groupId, { cursor: params.cursor, limit });
+};
+
+GroupInternal.prototype.getCachedBotGroupState = function (this: GroupInternal, groupId)
+{
+  const bot = this.getBot() as QQBot;
+  return bot.groupStateCache.getOrLoad(groupId, () => this.getBotGroupState(groupId));
 };

@@ -87,7 +87,9 @@ declare module './internal' {
     muteGuildMember(guildId: string, userId: string, data: {
       mute_seconds: number | string;
     }): Promise<void>;
+    /** @deprecated QQ 已下线频道公告接口。 */
     createGuildAnnounce(guildId: string, params: Partial<QQ.CreateGuildAnnounceParams>): Promise<QQ.Announces>;
+    /** @deprecated QQ 已下线频道公告接口。 */
     removeGuildAnnounce(guildId: string, messageId: string): Promise<void>;
     createPinsMessage(channelId: string, messageId: string): Promise<QQ.PinsMessage>;
     removePinsMessage(channelId: string, messageId: string): Promise<void>;

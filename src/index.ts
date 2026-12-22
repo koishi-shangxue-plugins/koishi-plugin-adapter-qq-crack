@@ -58,6 +58,7 @@ declare module '@satorijs/protocol' {
 declare module 'cordis' {
   interface Events extends QQEvents
   {
+    'group-bot-recv-scope-change'(session: Session): void;
     'group-msg-receive'(session: Session): void;
     'group-msg-reject'(session: Session): void;
   }
