@@ -176,26 +176,36 @@ function extractQuotedContentFromRenderedTree(text: string)
   return content.join('\n').replace(/\s+$/, '');
 }
 
+function decodeAttachment(attachment: QQ.Attachment | NonNullable<QQ.UserMessageElement['attachments']>[number]): h | undefined
+{
+  if (attachment.content_type === 'file')
+  {
+    return h.file(attachment.url, {
+      filename: attachment.filename,
+    });
+  }
+  if (attachment.content_type.startsWith('image/'))
+  {
+    return h.image(attachment.url);
+  }
+  if (attachment.content_type === 'voice')
+  {
+    return h.audio(attachment.url);
+  }
+  if (attachment.content_type === 'video')
+  {
+    return h.video(attachment.url);
+  }
+  return undefined;
+}
+
 function decodeQuotedElement(element: NonNullable<QQ.UserMessage['msg_elements']>[number])
 {
   const nodes: h[] = [];
   for (const attachment of element.attachments ?? [])
   {
-    if (attachment.content_type === 'file')
-    {
-      nodes.push(h.file(attachment.url, {
-        filename: attachment.filename,
-      }));
-    } else if (attachment.content_type.startsWith('image/'))
-    {
-      nodes.push(h.image(attachment.url));
-    } else if (attachment.content_type === 'voice')
-    {
-      nodes.push(h.audio(attachment.url));
-    } else if (attachment.content_type === 'video')
-    {
-      nodes.push(h.video(attachment.url));
-    }
+    const node = decodeAttachment(attachment);
+    if (node) nodes.push(node);
   }
   if (typeof element.content === 'string' && element.content.length)
   {
@@ -312,21 +322,8 @@ export async function decodeGroupMessage(
   }
   for (const attachment of (data.attachments ?? []))
   {
-    if (attachment.content_type === 'file')
-    {
-      message.elements.push(h.file(attachment.url, {
-        filename: attachment.filename,
-      }));
-    } else if (attachment.content_type.startsWith('image/'))
-    {
-      message.elements.push(h.image(attachment.url));
-    } else if (attachment.content_type === 'voice')
-    {
-      message.elements.push(h.audio(attachment.url));
-    } else if (attachment.content_type === 'video')
-    {
-      message.elements.push(h.video(attachment.url));
-    }
+    const node = decodeAttachment(attachment);
+    if (node) message.elements.push(node);
   }
   message.content = message.elements.join('');
 
