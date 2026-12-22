@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { imageSize } from 'image-size';
 import { h } from 'koishi';
-import type { QQBot } from './bot';
-import { extractMarkdownText } from './markdown';
+import type { QQBot } from '../bot';
+import { extractMarkdownText } from '../message/markdown';
 
 const MATERIAL_PATH = '/v2/media-images';
 const MATERIAL_MAX_BYTES = 10 * 1024 * 1024;

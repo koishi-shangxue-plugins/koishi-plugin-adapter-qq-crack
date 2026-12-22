@@ -1,9 +1,9 @@
 import { Bot, Context, h, Session, Universal } from 'koishi';
-import * as QQ from './types';
-import { QQBot } from './bot';
-import { patchSessionUserName, scheduleUserNameUpdate } from './user';
-import { logDebug } from './logger';
-import { toPrivateChannelId } from './channel';
+import * as QQ from '../types';
+import { QQBot } from '../bot';
+import { patchSessionUserName, scheduleUserNameUpdate } from '../bot/user';
+import { logDebug } from '../shared/logger';
+import { toPrivateChannelId } from '../shared/channel';
 import
 {
   extractQuotedReferenceFromExt,

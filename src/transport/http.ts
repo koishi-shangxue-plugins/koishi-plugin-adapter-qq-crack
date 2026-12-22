@@ -1,9 +1,9 @@
 import { Adapter, Binary, Context, Schema, Universal } from 'koishi';
 import { getPublicKeyAsync, signAsync, verifyAsync } from '@noble/ed25519';
-import { QQBot } from './bot';
-import { Opcode, Payload } from './types';
-import { adaptSession } from './utils';
-import { logDebug } from './logger';
+import { QQBot } from '../bot';
+import { Opcode, Payload } from '../types';
+import { adaptSession } from '../message/decode';
+import { logDebug } from '../shared/logger';
 import { IncomingHttpHeaders } from 'node:http';
 import { } from '@koishijs/plugin-server';
 

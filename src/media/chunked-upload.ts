@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
-import { QQBot } from './bot';
-import * as QQ from './types';
-import { logDebug } from './logger';
+import { QQBot } from '../bot';
+import * as QQ from '../types';
+import { logDebug } from '../shared/logger';
 
 const MD5_10M_SIZE = 10002432;
 const PART_UPLOAD_TIMEOUT = 300_000;

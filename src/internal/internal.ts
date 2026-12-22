@@ -1,6 +1,6 @@
 import { Bot, Dict, HTTP, makeArray } from 'koishi';
-import type { MessageReferenceCache } from '../reference';
-import { isDebugEnabled, logDebug } from '../logger';
+import type { MessageReferenceCache } from '../message/reference';
+import { isDebugEnabled, logDebug } from '../shared/logger';
 
 function formatRequestConfigForLog(config: HTTP.RequestConfig): HTTP.RequestConfig
 {

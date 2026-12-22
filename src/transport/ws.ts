@@ -1,8 +1,8 @@
 import { Adapter, Context, Schema } from 'koishi';
-import { QQBot } from './bot';
-import { Opcode, Payload } from './types';
-import { adaptSession, decodeUser } from './utils';
-import { logDebug } from './logger';
+import { QQBot } from '../bot';
+import { Opcode, Payload } from '../types';
+import { adaptSession, decodeUser } from '../message/decode';
+import { logDebug } from '../shared/logger';
 
 export class WsClient<C extends Context = Context> extends Adapter.WsClient<C, QQBot<C, QQBot.Config & WsClient.Options>>
 {

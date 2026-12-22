@@ -1,4 +1,4 @@
-import * as QQ from './types';
+import * as QQ from '../types';
 
 interface StreamState
 {

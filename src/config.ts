@@ -1,7 +1,7 @@
 import { Schema } from 'koishi';
-import { WsClient } from './ws';
+import { WsClient } from './transport/ws';
 import * as QQ from './types';
-import { HttpServer } from './http';
+import { HttpServer } from './transport/http';
 
 type IntentKey = keyof typeof QQ.Intents;
 

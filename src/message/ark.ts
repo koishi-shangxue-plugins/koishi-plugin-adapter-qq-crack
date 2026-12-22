@@ -1,5 +1,5 @@
 import { Dict, h } from 'koishi';
-import * as QQ from './types';
+import * as QQ from '../types';
 
 export type QQArkRequest = Omit<QQ.Message.Request, 'msg_id' | 'msg_seq' | 'event_id'>;
 

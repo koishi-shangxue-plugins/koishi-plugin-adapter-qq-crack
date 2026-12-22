@@ -1,7 +1,7 @@
 import { Session } from 'koishi';
-import { QQBot } from './bot';
-import { isPrivateChannelId } from './channel';
-import { logDebug } from './logger';
+import { QQBot } from '.';
+import { isPrivateChannelId } from '../shared/channel';
+import { logDebug } from '../shared/logger';
 
 const USERNAME_CACHE_MAX_SIZE = 10_000;
 const USERNAME_WRITE_DELAY = 1000;

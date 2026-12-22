@@ -1,11 +1,11 @@
 import { Bot, Context, HTTP, Universal } from 'koishi';
 import { QQBot } from '.';
-import { decodeChannel, decodeGuild, decodeGuildMember, decodeMessage, decodeUser } from '../utils';
+import { decodeChannel, decodeGuild, decodeGuildMember, decodeMessage, decodeUser } from '../message/decode';
 import { GuildInternal } from '../internal';
-import { QQGuildMessageEncoder } from '../message';
+import { QQGuildMessageEncoder } from '../message/encoder';
 import * as QQ from '../types';
-import { isPrivateChannelId } from '../channel';
-import { TtlCache } from '../cache';
+import { isPrivateChannelId } from '../shared/channel';
+import { TtlCache } from '../shared/cache';
 
 export namespace QQGuildBot
 {

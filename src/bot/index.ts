@@ -1,18 +1,18 @@
 import { Bot, Context, HTTP, SessionError, Universal } from 'koishi';
-import { WsClient } from '../ws';
+import { WsClient } from '../transport/ws';
 import { QQGuildBot } from './guild';
-import { QQMessageEncoder } from '../message';
+import { QQMessageEncoder } from '../message/encoder';
 import { GroupInternal } from '../internal';
-import { HttpServer } from '../http';
-import { decodeGroupChannel, decodeGroupGuild, decodeUser } from '../utils';
-import { MenuManager } from '../menu';
+import { HttpServer } from '../transport/http';
+import { decodeGroupChannel, decodeGroupGuild, decodeUser } from '../message/decode';
+import { MenuManager } from './menu';
 import * as AdapterConfig from '../config';
 import * as QQ from '../types';
-import { MessageReferenceCache } from '../reference';
-import { fromPrivateChannelId, isPrivateChannelId, toPrivateChannelId } from '../channel';
-import { logDebug } from '../logger';
-import { TtlCache } from '../cache';
-import { resolveCachedUser } from '../user';
+import { MessageReferenceCache } from '../message/reference';
+import { fromPrivateChannelId, isPrivateChannelId, toPrivateChannelId } from '../shared/channel';
+import { logDebug } from '../shared/logger';
+import { TtlCache } from '../shared/cache';
+import { resolveCachedUser } from './user';
 
 const DEFAULT_CACHE_TTL_SEC = 600;
 

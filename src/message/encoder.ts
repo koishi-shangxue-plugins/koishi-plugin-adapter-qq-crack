@@ -1,17 +1,17 @@
-import * as QQ from './types';
+import * as QQ from '../types';
 import { imageSize } from 'image-size';
 import { Context, Dict, h, MessageEncoder, type Session } from 'koishi';
-import { QQBot } from './bot';
-import { QQGuildBot } from './bot/guild';
-import { logDebug } from './logger';
+import { QQBot } from '../bot';
+import { QQGuildBot } from '../bot/guild';
+import { logDebug } from '../shared/logger';
 import { extractMarkdownText, parseQQMarkdownElement, QQMarkdownRequest } from './markdown';
 import { applyAutoStream, clearAutoStream, updateAutoStream } from './stream';
-import { fromPrivateChannelId, isPrivateChannelId } from './channel';
+import { fromPrivateChannelId, isPrivateChannelId } from '../shared/channel';
 import { parseQQArkElement } from './ark';
 import { parseQQCardElement } from './card';
-import { chunkedUpload } from './chunked-upload';
+import { chunkedUpload } from '../media/chunked-upload';
 import { buildSendMessage } from './send-result';
-import { type MarkdownUpload, releaseMarkdownUploads, renderMarkdownImages } from './markdown-image';
+import { type MarkdownUpload, releaseMarkdownUploads, renderMarkdownImages } from '../media/markdown-image';
 
 export const escapeMarkdown = (val: string) =>
   val

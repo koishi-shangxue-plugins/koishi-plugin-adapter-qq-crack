@@ -2,9 +2,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Universal } from 'koishi';
-import type { QQBot } from './bot';
-import { logDebug } from './logger';
-import * as QQ from './types';
+import type { QQBot } from '.';
+import { logDebug } from '../shared/logger';
+import * as QQ from '../types';
 
 const GROUP_PANEL_REMARK = 'koishi-adapter-qq-crack';
 const PANEL_WRITE_INTERVAL = 6500;

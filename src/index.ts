@@ -6,10 +6,10 @@ import { GroupInternal, GuildInternal } from './internal';
 export { QQ };
 
 export * from './bot';
-export * from './logger';
-export * from './message';
-export * from './utils';
-export * from './ws';
+export * from './shared/logger';
+export * from './message/encoder';
+export * from './message/decode';
+export * from './transport/ws';
 
 export const name = 'adapter-qq-crack';
 export const reusable = true;
