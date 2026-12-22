@@ -1,6 +1,7 @@
+import { canReply, GUILD_TIMEOUT, replyFields, validateTarget } from './reply';
 import * as QQ from '../types';
 import { imageSize } from 'image-size';
-import { Context, Dict, h, MessageEncoder, type Session } from 'koishi';
+import { Context, Dict, h, MessageEncoder, Universal, type Session } from 'koishi';
 import { QQBot } from '../bot';
 import { QQGuildBot } from '../bot/guild';
 import { logDebug } from '../shared/logger';
@@ -82,7 +83,7 @@ async function sendImage(
   source: Buffer | string,
   filename: string | undefined,
   direct: boolean,
-  reply?: Pick<Session, 'messageId' | 'timestamp'>,
+  reply?: Pick<Session, 'platform' | 'messageId' | 'timestamp'>,
 )
 {
   const file_type = QQ.Message.File.Type.IMAGE;
@@ -109,7 +110,6 @@ async function sendImage(
     ? bot.internal.sendFilePrivate(targetId, data)
     : bot.internal.sendFileGuild(targetId, data);
 
-  const canReply = () => reply?.messageId && Date.now() - reply.timestamp < MSG_TIMEOUT;
   if (direct)
   {
     try
@@ -121,7 +121,7 @@ async function sendImage(
       if (!bot.http.isError(error)) throw error;
       const code = getErrorCode(error);
       // 只有平台明确拒绝主动发送才能改走被动回复。超时可能已经送达。
-      if (!canReply() || !ACTIVE_IMAGE_REJECTED.has(code) || error.response?.status >= 500)
+      if (!canReply(reply) || !ACTIVE_IMAGE_REJECTED.has(code) || error.response?.status >= 500)
       {
         throw createSendError(error);
       }
@@ -140,7 +140,7 @@ async function sendImage(
     file = await chunkedUpload(bot, targetId, isDirect, source, request.file_name, file_type);
   }
   // 上传期间回复窗口可能已经关闭，避免后续 flush 再次发起主动发送。
-  if (direct && !canReply()) throw new Error('QQ 主动发图被拒绝，上传期间被动回复已过期');
+  if (direct && !canReply(reply)) throw new Error('QQ 主动发图被拒绝，上传期间被动回复已过期');
   return { sent: false, file };
 }
 
@@ -206,7 +206,7 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
     if (isDirect) endpoint = `/dms/${this.channelId.split('_')[0]}/messages`;
     const useFormData = !isPrivate && Boolean(this.file);
     let msg_id = this.options?.session?.messageId;
-    if (this.options?.session && (Date.now() - this.options?.session?.timestamp) > MSG_TIMEOUT)
+    if (this.options?.session && (Date.now() - this.options?.session?.timestamp) > GUILD_TIMEOUT)
     {
       msg_id = null;
     }
@@ -688,7 +688,6 @@ export class QQGuildMessageEncoder<C extends Context = Context> extends MessageE
   }
 }
 
-const MSG_TIMEOUT = 5 * 60 * 1000 - 2000;// 5 mins
 
 export class QQMessageEncoder<C extends Context = Context> extends MessageEncoder<C, QQBot<C>>
 {
@@ -707,6 +706,19 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
 
   private readonly markdownUploads: MarkdownUpload[] = [];
 
+  async prepare()
+  {
+    // Satori 合并来源会话时会覆盖目标频道。群转私聊必须使用调用方传入的目标。
+    validateTarget(this.options.session, this.channelId);
+    const direct = isPrivateChannelId(this.channelId);
+    this.session.event.channel = {
+      ...(this.options.session?.channelId === this.channelId ? this.session.event.channel : {}),
+      id: this.channelId,
+      type: direct ? Universal.Channel.Type.DIRECT : Universal.Channel.Type.TEXT,
+    };
+    if (direct) delete this.session.event.guild;
+  }
+
   async send(content: h.Fragment)
   {
     try
@@ -723,30 +735,10 @@ export class QQMessageEncoder<C extends Context = Context> extends MessageEncode
   {
     if (!this.content.trim() && !this.rows.flat().length && !this.attachedFile && !this.customRequest) return;
     this.trimButtons();
-    let msg_id: string, msg_seq: number, event_id: string;
-    if (this.options?.session?.messageId && Date.now() - this.options.session.timestamp < MSG_TIMEOUT)
-    {
-      this.options.session['seq'] ||= 0;
-      msg_id = this.options.session.messageId;
-      msg_seq = ++this.options.session['seq'];
-    } else if (this.options?.session?.qq?.['id'] && Date.now() - this.options.session.timestamp < MSG_TIMEOUT)
-    {
-      event_id = this.options.session.qq['id'];
-    }
-    if (this.passiveId) msg_id = this.passiveId;
-    if (this.passiveSeq) msg_seq = this.passiveSeq;
-    if (this.passiveEventId) event_id = this.passiveEventId;
-    const data: QQ.Message.Request = this.customRequest ? {
-      ...this.customRequest,
-      msg_id,
-      msg_seq,
-      event_id,
-    } : {
-      content: this.content,
-      msg_type: QQ.Message.Type.TEXT,
-      msg_id,
-      msg_seq,
-      event_id,
+    const reply = replyFields(this.options.session, this.channelId, this.passiveId, this.passiveEventId, this.passiveSeq);
+    const data: QQ.Message.Request = {
+      ...(this.customRequest ?? { content: this.content, msg_type: QQ.Message.Type.TEXT }),
+      ...reply,
     };
     if (this.reference && !data.message_reference)
     {

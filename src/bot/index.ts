@@ -383,7 +383,10 @@ export class QQBot<C extends Context = Context, T extends QQBot.Config = QQBot.C
       await this.internal.deleteMessage(channelId, messageId);
     } catch (e)
     {
-      await this.internal.deletePrivateMessage(fromPrivateChannelId(channelId), messageId);
+      const code = Number(e.response?.data?.err_code ?? e.response?.data?.code);
+      if (code === 40064010) return; // 本机器人已撤回
+      if (code === 40064009) throw new SessionError('消息已被其他成员撤回 (40064009)');
+      throw e;
     }
   }
 }
