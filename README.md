@@ -27,10 +27,10 @@
 ## 近期新增
 
 - 群组基础信息：`bot.getGuild(guildId)`、`bot.getChannel(channelId)`、`bot.getChannelList(guildId)`
-- 机器人群内状态：`bot.refreshBotGroupState(guildId)`，手动请求并写入 `bot.user.role`
+- 机器人群内状态：`bot.refreshBotGroupState(guildId)`，手动刷新当前群缓存，不再写入全局 `bot.user.role`
 - 群成员禁言：`bot.muteGuildMember(guildId, userId, duration)`，单位为毫秒，传 `0` 解除禁言
 - 入群申请事件：`guild-member-request`，可通过 `session.bot.handleGuildMemberRequest(messageId, approve, comment?)` 同意或拒绝
-- 群消息接收事件：`group-msg-receive`、`group-msg-reject`
+- 接收范围事件使用 `group-bot-recv-scope-change`，兼容旧事件 `group-msg-receive` 和 `group-msg-reject`
 - 新增内部 API：入群申请列表与审批、群禁言设置、入群自动审批策略与白名单管理
 - 配置意图位更新为 `GROUP_AND_C2C_EVENT`，覆盖入群申请与群消息接收相关事件
 
@@ -40,6 +40,79 @@
 - `preferActiveDirectImage` 默认关闭。开启后，群聊和单聊中的单张纯图片可在上传时直接发送，消耗主动消息次数。适用于公网 URL 和符合直传阈值的 Base64 图片。QQ 明确返回无主动权限或发送超频，且仍可被动回复时，适配器改用被动回复。超时后请先确认消息是否送达。
 - `userNameCacheTTL` 默认为 600 秒，设为 0 可禁用缓存。群成员按群和用户分别缓存，私聊单独缓存。`bot.getGuild()` 和 `bot.getChannel()` 共用群信息缓存，`bot.internal.getGroupInfo()` 可直接查询最新群信息。
 - `fetchUserNameImmediately` 默认关闭。缓存过期时先返回已有数据并在后台刷新。开启后会等待刷新完成。
+
+## QQ 群聊与单聊
+
+下面的 `bot` 指本适配器的 `QQBot` 实例，示例使用 `import { h } from 'koishi'`。频道机器人 `qqguild` 使用独立的成员、消息和撤回接口。
+
+### 用户和群成员
+
+| 需要的数据 | 读取方式 |
+| --- | --- |
+| 账号昵称、头像、机器人标记 | `session.event.user?.name`、`avatar`、`isBot` |
+| 当前群的名片和角色 | `session.event.member?.nick`、`session.event.member?.roles` |
+| 主动查询 | `await bot.getUser(userId)` 或 `await bot.getUser(userId, guildId)` |
+| 好友资料及主动消息开关 | `await bot.internal.getUserInfo(userId)` 返回 QQ 原始字段，保留 `allow_proactive_msg: false` |
+| 成员、成员分页 | `await bot.getGuildMember(guildId, userId)`、`await bot.getGuildMemberList(guildId, next)`，结果中的 `next` 用于请求下一页 |
+| 原始消息 | `session.qq?.d`，其中的跨应用标识不改变 Satori 的用户 ID 或群 ID |
+
+完整的消息推送直接提供用户资料。缺失昵称时按场景查询 QQ，群成员查询需要应用权限，单聊资料查询受好友关系限制。显式查询成员或列表遇到 `40012010` 时会抛出错误。自动补全会暂停群成员查询五分钟。群名片只用于当前会话。要禁用全局昵称写入，可开启 `disableUserNamePersist`。
+
+`userInfoApi` 现在默认留空。配置第三方地址后，QQ 查询失败时会向该地址发送 AppID 和用户 OpenID。升级时可检查已有配置，移除不再使用的地址。
+
+### 群公告和群权限
+
+```ts
+const page = await bot.internal.getGroupAnnouncements(guildId, { limit: 10 })
+if (page.next_cursor) {
+  const nextPage = await bot.internal.getGroupAnnouncements(guildId, {
+    cursor: page.next_cursor, limit: 10,
+  })
+}
+const state = await bot.internal.getCachedBotGroupState(guildId)
+const canRecall = state.admin_permissions?.some(
+  item => item.permission === 'recall_others_message' && item.group_authorized,
+)
+```
+
+公告每页最多 50 条。群权限按机器人和群分别缓存，收到状态变化后，下次读取会重新查询完整状态。请从 `state.member_role` 读取当前群身份。群授权和开放平台应用权限分开检查，移除成员时 `40103011` 代表应用侧开关未开启，`40103012` 代表群主未授权。
+
+WebSocket 与 Webhook 共用解码逻辑。`ctx.on('qq/…', data => …)` 接收原始事件的 `d`。订阅 `GROUP_AND_C2C_EVENT` 可收到以下群事件。
+
+| 原始事件名 | 适配行为 |
+| --- | --- |
+| `qq/group-member-role-change` | 触发 `guild-member-updated`，保留操作者、角色及时间 |
+| `qq/group-bot-recv-scope-change` | 触发 `group-bot-recv-scope-change`，保留三种接收范围 |
+| `qq/group-bot-proactive-msg-change` | 通过原始事件查看主动消息开关和前值 |
+| `qq/group-bot-permission-change` | 通过原始事件查看多项权限变化 |
+
+订阅互动事件后，按钮与快捷菜单默认按互动 ID 去重并自动回执，启用 `manualAcknowledge` 可改为手动处理。反馈和未知类型仅通过 `qq/interaction-create` 透传。
+
+### 回复、提及和流式消息
+
+群和私聊消息的被动回复窗口为 60 分钟，事件回复与频道消息按 5 分钟处理，均预留 2 秒。群消息可向原发送者私聊回复，需要满足平台好友条件。传入同一来源会话时，群内和私聊共用消息序号，额度由 QQ 校验。
+
+```ts
+// 收到群消息后，私聊回复原发送者
+await bot.sendPrivateMessage(session.userId, '已收到你的请求。', undefined, { session })
+
+// 以下两个例子用于有效的私聊会话
+await session.send(h('qq:suggest', { prompts: ['下一页', '返回'], markdown: true }, '请选择操作'))
+const id = await bot.internal.sendPrivateStream(session.userId, ['第一段', '第二段'], {
+  session, contentType: 'markdown', suggestions: ['继续'],
+})
+const ref = bot.internal.getQuoteReference(session.channelId, id)
+```
+
+建议最多 3 条，每条 1 至 20 个字符。流式发送支持异步可迭代对象，返回消息 ID。手动控制分片可调用 `bot.internal.sendPrivateStreamMessage`。带建议时使用状态 1 → 11 → 20，仅最后一片附带建议。不带建议时使用 1 → 10。原有 `autoStreamText` 配置仍走原普通消息协议。
+
+群内 `h.at(userId)` 可通过 Markdown 提及单人。`h('at', { type: 'all' })` 会实际通知全群，需管理员身份和群授权，并消耗全体提及额度。
+
+### 媒体
+
+- 群聊允许原样上传 MP3 和 WAV。单聊保留 SILK 编码路径。
+- `qq:card` 的图文卡片标题限 1 至 50 字，描述限 1 至 200 字，链接和图片均需 HTTPS，长度各不超过 1024。
+- `bot.internal` 提供 `prepareMediaImage`、`completeMediaImage`、`getMediaImages({ cursor })` 和 `deleteMediaImage(imageId)`。素材列表只用于查询，自动回收范围限于当前进程中由该机器人上传并已结束发送的临时素材。
 
 ## 使用示例
 
@@ -153,4 +226,4 @@ QQ 适配器的 `bot.internal.getQuoteReference(channelId, messageId)` 可在发
 
 普通发送的 `send` 事件在 `session.event._data` 中提供 QQ 原始发送回执。需要审核的消息通过后，该字段为 `{ response, audit }`，分别保留初始回执和审核通过事件。
 
-群聊和私聊的 `retryExpiredReplyAsActive` 默认关闭。启用后，携带 `msg_id` 的发送收到 QQ 错误码 `40034005` 时可主动补发一次。序号去重及 `retryWhen` 配置的原样重试优先，各策略共用一次重试机会。
+群聊和私聊的 `retryExpiredReplyAsActive` 默认关闭。启用后，携带 `msg_id` 的发送收到 QQ 错误码 `40034005` 时可主动补发一次。收到 `40054005` 时保留原序号并返回错误。对 GET 和带 `msg_id`、`msg_seq` 的请求，QQ 明确返回八位 5 开头的业务错误码时最多原样重试两次。`retryWhen` 留空时涵盖该范围，填写后只重试范围内指定的错误码。凭证错误 `40011027` 单独刷新一次。
