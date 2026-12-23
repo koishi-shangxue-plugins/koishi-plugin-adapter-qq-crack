@@ -383,6 +383,7 @@ test('voice attachments keep original url and optional wav metadata', async t =>
   assert.equal(audio[0].attrs.wavUrl, 'https://example.invalid/voice.wav')
   assert.equal(audio[0].attrs.filename, 'voice.mp3')
   assert.equal(audio[0].attrs.size, 4927)
+  assert.equal(audio[0].attrs.asr, '你好')
 
   // 缺省可选字段时不应出现字符串 "undefined"
   const bare = message({}, {
@@ -393,5 +394,62 @@ test('voice attachments keep original url and optional wav metadata', async t =>
   const bareAudio = s2.elements.filter(e => e.type === 'audio')
   assert.equal(bareAudio.length, 1)
   assert.equal(bareAudio[0].attrs.wavUrl, undefined)
+  assert.equal(bareAudio[0].attrs.asr, undefined)
   assert.ok(!bareAudio[0].toString().includes('undefined'))
+})
+
+test('group and private media survive quotes and serialization without turning ASR into text', async t => {
+  const bot = setup(t)
+  const voice = {
+    content_type: 'voice', filename: 'a.mp3', size: 0, url: 'https://example.invalid/a?a=1&b=2',
+    voice_wav_url: 'https://example.invalid/w?a=1&b=2', asr_refer_text: '测试 & "引用" <at id="u"/>',
+  }
+  const video = { content_type: 'video/mp4', filename: 'b.mp4', url: 'https://example.invalid/b?a=1&b=2' }
+  for (const type of ['GROUP_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE', 'C2C_MESSAGE_CREATE']) {
+    const packet = message({}, {
+      content: '', attachments: [voice, video],
+      msg_elements: [{ attachments: [video, voice] }],
+    })
+    packet.t = type
+    if (type === 'GROUP_AT_MESSAGE_CREATE') {
+      packet.d.content = '<@me>'
+      packet.d.mentions = [{ scope: 'single', member_openid: 'me', is_you: true }]
+    }
+    if (type === 'C2C_MESSAGE_CREATE') {
+      delete packet.d.group_openid
+      packet.d.author = { user_openid: 'u' }
+    }
+    const session = await adaptSession(bot, packet)
+    for (const msg of [session, session.quote]) {
+      const types = msg === session ? ['audio', 'video'] : ['video', 'audio']
+      if (msg === session && type === 'GROUP_AT_MESSAGE_CREATE') types.unshift('at')
+      assert.equal(msg.elements.find(e => e.type === 'audio').attrs.size, 0)
+      for (const nodes of [msg.elements, h.parse(msg.content)]) {
+        assert.deepEqual(nodes.map(e => e.type), types)
+        const audio = nodes.find(e => e.type === 'audio')
+        assert.equal(audio.attrs.src, voice.url)
+        assert.equal(audio.attrs.wavUrl, voice.voice_wav_url)
+        assert.equal(audio.attrs.asr, voice.asr_refer_text)
+        assert.equal(nodes.find(e => e.type === 'video').attrs.src, video.url)
+      }
+    }
+  }
+})
+
+test('bare voice and other attachments keep their original semantics', async t => {
+  const bot = setup(t)
+  const url = 'https://example.invalid/file'
+  const attachments = [
+    { content_type: 'voice', url, filename: '', voice_wav_url: '', asr_refer_text: '' },
+    { content_type: 'file', url, filename: 'a.txt' },
+    { content_type: 'unknown', url },
+    { content_type: 'image/png', url },
+  ]
+  const s = await adaptSession(bot, message({}, { content: '', attachments, msg_elements: [{ attachments }] }))
+  for (const nodes of [s.elements, s.quote.elements]) {
+    assert.deepEqual(nodes.map(e => e.type), ['audio', 'file', 'img'])
+    assert.deepEqual(nodes[0].attrs, { src: url })
+    assert.equal(nodes[1].attrs.filename, 'a.txt')
+    assert.equal(nodes[2].attrs.src, url)
+  }
 })
