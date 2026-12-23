@@ -1,6 +1,6 @@
 # QQ 群聊与单聊
 
-本页适用于 `koishi-plugin-adapter-qq-crack@1.0.38` 的 `qq` 平台。优先使用 Satori 的 `session.event`、`session.send` 和 `bot` 方法。QQ 特有的群权限、素材和流式消息接口位于 `bot.internal`。频道 `qqguild` 有独立的消息与成员接口。
+本页适用于 `koishi-plugin-adapter-qq-crack@1.0.39` 的 `qq` 平台。优先使用 Satori 的 `session.event`、`session.send` 和 `bot` 方法。QQ 特有的群权限、素材和流式消息接口位于 `bot.internal`。频道 `qqguild` 有独立的消息与成员接口。
 
 ## 读取用户资料 {#profiles}
 
@@ -147,6 +147,33 @@ export async function streamAnswer(session: Session, chunks: AsyncIterable<strin
 
 ## 卡片与媒体 {#media}
 
+### 接收语音和视频 {#incoming-media}
+
+从 1.0.39 起，群聊和单聊共用同一套附件解析。当前消息读 `session.elements`，被引用的消息读 `session.quote?.elements`。例如，用户引用一条语音发来「转文字」时，可以这样取出附件。
+
+```ts
+const quoted = session.quote?.elements ?? []
+const audio = quoted.find(e => e.type === 'audio')
+  ?? session.elements.find(e => e.type === 'audio')
+const video = quoted.find(e => e.type === 'video')
+  ?? session.elements.find(e => e.type === 'video')
+
+const audioUrl = audio?.attrs.wavUrl ?? audio?.attrs.src
+const transcript = audio?.attrs.asr
+const videoUrl = video?.attrs.src
+```
+
+示例优先选引用里的同类附件。只想处理引用时，去掉两处 `?? session.elements.find(...)`，并在附件缺失时提示用户重新发送。QQ 有时只提供引用标识，没有原消息的附件。
+
+| QQ 附件字段 | 元素属性 | 说明 |
+| --- | --- | --- |
+| `url` | `attrs.src` | 原始地址。`voice` 对应 `audio`，`video/mp4` 等 `video/*` 以及旧版 `video` 对应 `video`。 |
+| `voice_wav_url` | `audio.attrs.wavUrl` | QQ 提供的 WAV 地址，可选。原始语音可能是 SILK，不能只按文件扩展名判断编码。 |
+| `asr_refer_text` | `audio.attrs.asr` | QQ 提供的语音识别参考文本，可选，适配器不会自动将其追加为正文。 |
+| `filename`、`size` | `audio.attrs.filename`、`audio.attrs.size` | 语音文件名和字节数，按下发情况提供。大小为 `0` 时也会保留。 |
+
+`wavUrl` 和 `asr` 是 QQ 扩展属性。`session.content` 和 `session.quote?.content` 序列化时会包含元素属性。只匹配用户输入的文字时，请读取 `text` 元素，避免正则表达式误匹配识别文本。媒体地址可能带有临时凭据，请避免将完整地址写入日志。
+
 ### 图文卡片
 
 将下面的两个 URL 换成已获平台允许的页面和图片地址。标题为 1 至 50 字，描述为 1 至 200 字，两个链接均使用 HTTPS，长度各不超过 1024 个字符。
@@ -181,6 +208,6 @@ await session.send(h('markdown', [
 | `getMediaImages({ cursor })` | 首次查询可省略参数，后续传入 `next_cursor`。`total` 可能为字符串 |
 | `deleteMediaImage(imageId)` | 删除指定素材。分页查询不会自动扩大回收范围 |
 
-### 群语音
+### 发送群语音
 
 群聊识别 MP3 和 WAV 文件头后可直接分片上传。单聊语音使用 SILK，其他格式的转码服务见[依赖与可选服务](/markdown/guide/optional-services)。

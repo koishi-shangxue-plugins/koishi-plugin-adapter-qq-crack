@@ -1,6 +1,6 @@
 # 配置说明
 
-以下配置对应适配器 **1.0.38**，默认值来自 [src/config.ts](https://github.com/koishi-shangxue-plugins/koishi-plugin-adapter-qq-crack/blob/90019b0/src/config.ts)。连接重试由 Koishi 的 WebSocket 客户端管理，接口重试由 [retryWhen](#retries) 控制。
+以下配置对应适配器 **1.0.39**，默认值来自 [src/config.ts](https://github.com/koishi-shangxue-plugins/koishi-plugin-adapter-qq-crack/blob/0037a60/src/config.ts)。连接重试由 Koishi 的 WebSocket 客户端管理，接口重试由 [retryWhen](#retries) 控制。
 
 ## 连接与鉴权 {#connection}
 
