@@ -331,3 +331,67 @@ test('event replies use outer IDs only for documented triggers', async t => {
     assert.equal(replyFields(session, session.channelId).event_id, allowed ? 'outer' : undefined)
   }
 })
+
+test('video attachments with video/mp4 content type decode to video elements', async t => {
+  const bot = setup(t)
+  const packet = message({}, {
+    attachments: [
+      { content_type: 'video/mp4', filename: 'clip.mp4', url: 'https://example.invalid/clip.mp4?a=1&b=2', size: 1024 },
+      { content_type: 'video', filename: 'old.mp4', url: 'https://example.invalid/old.mp4', size: 1024 },
+    ],
+  })
+  packet.t = 'GROUP_AT_MESSAGE_CREATE'
+  const s = await adaptSession(bot, packet)
+  const videos = s.elements.filter(e => e.type === 'video')
+  assert.equal(videos.length, 2)
+  assert.equal(videos[0].attrs.src, 'https://example.invalid/clip.mp4?a=1&b=2')
+  assert.equal(videos[1].attrs.src, 'https://example.invalid/old.mp4')
+
+  // 引用消息中的 video/mp4 附件同样保留
+  const quoted = message({}, {
+    content: 'gl -w clip.mp4',
+    msg_elements: [{
+      message_type: 0,
+      content: '[消息内容]',
+      attachments: [
+        { content_type: 'video/mp4', filename: 'clip.mp4', url: 'https://example.invalid/clip.mp4?a=1&b=2', size: 1024 },
+      ],
+    }],
+  })
+  quoted.t = 'GROUP_AT_MESSAGE_CREATE'
+  const s2 = await adaptSession(bot, quoted)
+  const quotedVideos = s2.quote.elements.filter(e => e.type === 'video')
+  assert.equal(quotedVideos.length, 1)
+  assert.equal(quotedVideos[0].attrs.src, 'https://example.invalid/clip.mp4?a=1&b=2')
+})
+
+test('voice attachments keep original url and optional wav metadata', async t => {
+  const bot = setup(t)
+  const packet = message({}, {
+    attachments: [
+      {
+        content_type: 'voice', filename: 'voice.mp3', url: 'https://example.invalid/voice.mp3', size: 4927,
+        voice_wav_url: 'https://example.invalid/voice.wav', asr_refer_text: '你好',
+      },
+    ],
+  })
+  packet.t = 'GROUP_AT_MESSAGE_CREATE'
+  const s = await adaptSession(bot, packet)
+  const audio = s.elements.filter(e => e.type === 'audio')
+  assert.equal(audio.length, 1)
+  assert.equal(audio[0].attrs.src, 'https://example.invalid/voice.mp3')
+  assert.equal(audio[0].attrs.wavUrl, 'https://example.invalid/voice.wav')
+  assert.equal(audio[0].attrs.filename, 'voice.mp3')
+  assert.equal(audio[0].attrs.size, 4927)
+
+  // 缺省可选字段时不应出现字符串 "undefined"
+  const bare = message({}, {
+    attachments: [{ content_type: 'voice', filename: 'voice.mp3', url: 'https://example.invalid/voice.mp3', size: 4927 }],
+  })
+  bare.t = 'GROUP_AT_MESSAGE_CREATE'
+  const s2 = await adaptSession(bot, bare)
+  const bareAudio = s2.elements.filter(e => e.type === 'audio')
+  assert.equal(bareAudio.length, 1)
+  assert.equal(bareAudio[0].attrs.wavUrl, undefined)
+  assert.ok(!bareAudio[0].toString().includes('undefined'))
+})

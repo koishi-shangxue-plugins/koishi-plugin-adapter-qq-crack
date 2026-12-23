@@ -308,6 +308,10 @@ export interface Attachment
   size: number;
   url: string;
   width: number;
+  /** 语音附件：腾讯提供的 WAV 转换地址，可能缺失 */
+  voice_wav_url?: string;
+  /** 语音附件：ASR 语音识别参考文本，可能缺失 */
+  asr_refer_text?: string;
 }
 
 export interface AudioAction
