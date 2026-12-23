@@ -1,10 +1,12 @@
 # 通用 API
 
-本页只介绍部分常用调用方式，重点说明当前适配器扩展的 `qq:*` 元素。
+本页介绍消息模板、群管理与事件。用户资料、群转私聊、引用菜单、自动建议、流式单聊和媒体示例见 [QQ 群聊与单聊](/markdown/dev/qq)。
+
+以下示例在插件异步回调中使用 `session` 和 `ctx`。`h` 从 `koishi` 导入。QQ 专用接口要求 `session.platform === 'qq'`，此时可用 `const bot = session.bot as QQBot`，类型由 `koishi-plugin-adapter-qq-crack` 导出。
 
 ## `markdown`
 
-`markdown` 在本适配器里默认等价于 `qq:rawmarkdown-without-keyboard`。
+`markdown` 读取子元素，可以组合文本、内嵌图片和按钮。要用对象属性传入 `content` 或 `stream`，请选择 `qq:rawmarkdown-without-keyboard`。
 
 ### 最简单写法
 
@@ -15,7 +17,7 @@ await session.send(h('markdown', '# 你好\n## 这是 Markdown'))
 ### 对象写法
 
 ```ts
-await session.send(h('markdown', {
+await session.send(h('qq:rawmarkdown-without-keyboard', {
   content: '# 你好\n## 这是 Markdown',
 }))
 ```
@@ -23,7 +25,7 @@ await session.send(h('markdown', {
 ### 流式首包写法
 
 ```ts
-await session.send(h('markdown', {
+await session.send(h('qq:rawmarkdown-without-keyboard', {
   content: '# 你好\n## 这是 Markdown',
   stream: true,
 }))
@@ -45,7 +47,7 @@ stream: {
 
 ## `qq:rawmarkdown-without-keyboard`
 
-这个元素和 `markdown` 的行为一致，只是名称更显式。
+该元素可以用子元素或对象指定正文，不附带键盘。
 
 ```ts
 await session.send(h('qq:rawmarkdown-without-keyboard', '# 你好\n这是原生 Markdown'))
@@ -292,7 +294,11 @@ await session.send(h('qq:ark', {
 }))
 ```
 
+<a id="legacy-stream"></a>
+
 ## `stream` 的两种写法
+
+本节使用普通消息接口。单聊里如需自动收尾或附带建议，请看 [sendPrivateStream](/markdown/dev/qq#private-stream)。
 
 当前推荐统一写成 `stream`。
 
@@ -301,7 +307,7 @@ await session.send(h('qq:ark', {
 这是适配器内部的布尔快捷开关：
 
 ```ts
-await session.send(h('markdown', {
+await session.send(h('qq:rawmarkdown-without-keyboard', {
   content: '正在生成中',
   stream: true,
 }))
@@ -317,7 +323,7 @@ await session.send(h('markdown', {
 这是 QQ 官方原始流式对象：
 
 ```ts
-await session.send(h('markdown', {
+await session.send(h('qq:rawmarkdown-without-keyboard', {
   content: '完整消息',
   stream: {
     state: 10,
@@ -332,22 +338,15 @@ await session.send(h('markdown', {
 
 ## 自动纯文本流式
 
-如果你在插件配置里打开：
+`autoStreamText` 按会话类型选择，默认空数组。以下配置只为群聊和单聊启用普通消息的自动流式发送。
 
 ```json
 {
-  "autoStreamText": true
+  "autoStreamText": ["private", "group"]
 }
 ```
 
-那么纯文本消息会自动改成 QQ 原生 Markdown 流式首包发送。
-
-生效条件大致是：
-
-- 纯文本
-- 没有附件
-- 没有按钮
-- 没有复杂富媒体元素
+带来源会话的纯文本会转为 Markdown，附加 `state = 1`。同一会话的续片复用消息 ID 并递增序号。带附件、按钮或复杂元素的消息仍使用原有发送路径。详见[配置说明](/markdown/guide/config#stream-options)。
 
 ## 注意事项
 
@@ -398,21 +397,49 @@ console.log(channel.name, channel.type)
 const { data } = await bot.getChannelList(session.guildId)
 ```
 
+<a id="group-state"></a>
+
 ## 机器人群内状态
 
 ### `bot.refreshBotGroupState(guildId)`
 
-手动请求 QQ 的 `bot_state` 接口，并把 `member_role` 写入 `bot.user.role`，最后返回完整状态对象。
-
-适配器不会自动调用这个接口，调用时机和频率由插件自行控制。
+调用此方法会主动刷新当前群的缓存并返回状态。1.0.38 起应读取返回值的 `member_role`，不再通过全局 `bot.user.role` 取群身份。不同群的权限分别保存。
 
 ```ts
-const state = await bot.refreshBotGroupState(session.guildId)
-console.log(state.member_role)
-console.log(bot.user.role)
+const state = await bot.internal.getCachedBotGroupState(session.guildId)
+const authorized = state.admin_permissions?.some(
+  item => item.permission === 'remove_member' && item.group_authorized,
+)
+console.log(state.member_role, state.recv_msg_setting, authorized)
 ```
 
-接口频率限制为 30 QPM。
+| 调用 | 何时使用 |
+| --- | --- |
+| `bot.internal.getCachedBotGroupState(guildId)` | 日常查询，复用缓存。角色、权限、主动开关或接收范围变化后，下次读取会拉取完整状态 |
+| `bot.refreshBotGroupState(guildId)` | 需要立即刷新缓存并使用最新返回值 |
+| `bot.internal.getBotGroupState(guildId)` | 直接查 QQ 原始接口，跳过缓存 |
+
+`allow_proactive_msg` 控制主动消息。`admin_permissions` 中的权限名包括 `remove_member`、`recall_others_message`、`at_all_members`。`group_authorized` 只表示群主授权，仍需检查开放平台应用权限。`bot.internal.getGroupInfo(guildId)` 可查询群基础信息及可选的 `union_group_openid`、`owner_openid`、`owner_union_openid`。
+
+## 查询群公告 {#announcements}
+
+`bot.internal.getGroupAnnouncements(guildId, { cursor, limit })` 默认每页 10 条，最多 50 条。第一次省略 `cursor`，只有在 `next_cursor` 有值时才继续。
+
+```ts
+const page = await bot.internal.getGroupAnnouncements(session.guildId, { limit: 10 })
+for (const item of page.announces) {
+  // type 可以区分入群须知和普通公告
+  console.log(item.type, item.pinned, item.publisher_name, item.images?.length)
+}
+if (page.next_cursor) {
+  const more = await bot.internal.getGroupAnnouncements(session.guildId, {
+    cursor: page.next_cursor, limit: 10,
+  })
+  // 末页的 more.announces 也可能为空
+}
+```
+
+出现 `11253` 时检查应用的接口权限。群公告查询与频道公告创建、删除是不同接口。
 
 ## 群成员禁言
 
@@ -452,14 +479,14 @@ await bot.internal.setRestrictChatSetting(groupOpenid, {
 
 ## 移出群成员
 
-适配器完整实现了腾讯 OpenAPI v2 规范的群成员移除能力，支持单人及批量操作。
+请先验证指令发起者的管理权限和目标成员身份。以下示例中的 `targetId` 是已核对的普通成员 OpenID。
 
 ### `bot.kickGuildMember(guildId, userId)`
 
 移出指定群成员。
 
 ```ts
-await bot.kickGuildMember(session.guildId, session.userId)
+await bot.kickGuildMember(session.guildId, targetId)
 ```
 
 ### `bot.kickGuildMembers(guildId, userIds)`
@@ -483,7 +510,7 @@ await bot.internal.batchRemoveGroupMembers(groupOpenid, {
 > ![成功移出群成员与系统通知](/images/group-manage/kick-success.png)
 
 ::: tip 权限提示
-移出群成员需要同时满足“腾讯开放平台管理端已开启权限”与“手机端群主已开启机器人管理授权”。若遇到 `40103011` 或 `40103012` 错误，请参考 [常见问题 - 移除群成员权限排查](/markdown/guide/faq#移除群成员遇到-40103011-或-40103012-错误怎么办)。
+机器人需要群管理员身份、开放平台开关和群主授权。`40103011` 和 `40103012` 分别对应应用侧和群主侧开关。`40104002` 表示目标为机器人或操作者自身。见 [移出群成员排查](/markdown/guide/faq#errors)。
 :::
 
 ## 入群申请
@@ -548,34 +575,51 @@ await bot.internal.approveJoinRequest(groupOpenid, memberOpenid, {
 })
 ```
 
+<a id="group-events"></a>
+
 ## 群消息接收事件
 
-QQ 平台会下发：
-
-- `GROUP_MSG_RECEIVE`
-- `GROUP_MSG_REJECT`
-
-适配器对应事件：
-
-- `group-msg-receive`
-- `group-msg-reject`
-
-同时保留原始内部事件：
-
-- `qq/group-msg-receive`
-- `qq/group-msg-reject`
+订阅 `GROUP_AND_C2C_EVENT` 后，使用 `group-bot-recv-scope-change` 监听三种接收范围。旧的 `group-msg-receive` 和 `group-msg-reject` 仅用于兼容旧事件。
 
 ```ts
-ctx.on('group-msg-receive', (session) => {
-  console.log('群消息接收已开启', session.guildId)
-})
-
-ctx.on('group-msg-reject', (session) => {
-  console.log('群消息接收已关闭', session.guildId)
+ctx.on('qq/group-bot-recv-scope-change', data => {
+  console.log(data.previous_recv_msg_setting, data.recv_msg_setting)
 })
 ```
 
-这些事件通过 `GROUP_AND_C2C_EVENT` 意图位订阅，默认已开启。
+`all` 表示接收全部消息，`only_mention` 表示仅接收提及，`mention_and_context` 表示提及及相关上下文。接收范围与能否主动发消息分别由两个字段控制。
+
+### 标准事件与原始事件
+
+WebSocket 和 Webhook 使用相同的事件映射。`ctx.on('qq/…', handler)` 的参数是原始 `d`。适配后的会话通过 `session.qq` 保留完整事件，`session.qq?.d` 对应原始数据。处理同一业务时只选一个入口，以免重复执行。
+
+| 原始事件 | 适配行为 |
+| --- | --- |
+| `qq/group-member-role-change` | 派发 `guild-member-updated`。可读 `session.operatorId`、`session.event.member?.roles` 与毫秒时间戳。前后角色保存在 `previous_member_role`、`member_role` |
+| `qq/group-bot-recv-scope-change` | 派发 `group-bot-recv-scope-change`，保留前后接收范围 |
+| `qq/group-bot-proactive-msg-change` | 通过原始事件读取 `previous_allow_proactive_msg` 和 `allow_proactive_msg` |
+| `qq/group-bot-permission-change` | 通过原始事件读取 `changes` 数组中的 `permission` 和 `enabled`，同一事件可能含多项变化 |
+| `qq/c2c-msg-receive`、`qq/c2c-msg-reject` | 分别派发 `c2c-msg-receive`、`c2c-msg-reject`，表示用户开启或关闭单聊主动消息 |
+| `qq/group-member-add`、`qq/group-member-remove` | 分别派发 `guild-member-added`、`guild-member-removed`。这两项需订阅 `GROUP_MEMBER_EVENT` |
+
+### 互动回调
+
+订阅 `INTERACTIONS` 后，可用 `qq/interaction-create` 读取互动类型和 `data.resolved`。默认按 ID 自动回执，手动模式见 [manualAcknowledge](/markdown/guide/config#intents)。
+
+| 类型 | 默认处理 |
+| --- | --- |
+| 11 按钮 | 自动回执。存在 `button_id` 时派发 `interaction/button` |
+| 12 快捷菜单 | 自动回执，保留原始回调，不自动执行命令 |
+| 13 消息反馈 | 只透传。建议点击可见 `feedback_opt: 'PROMPTCLICK'`，实际指令按用户消息处理 |
+| 未知类型 | 只透传，不发送自动回执 |
+
+```ts
+ctx.on('qq/interaction-create', event => {
+  if (event.type === 13 && event.data?.resolved?.feedback_opt === 'PROMPTCLICK') {
+    // 这里只统计建议点击，具体业务留给消息处理器
+  }
+})
+```
 
 ## 入群自动审批策略
 

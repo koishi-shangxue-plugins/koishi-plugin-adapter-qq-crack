@@ -25,6 +25,10 @@
     },
     "nav": [
       {
+        "text": "QQ 群聊与单聊",
+        "link": "/markdown/dev/qq"
+      },
+      {
         "text": "通用 API",
         "link": "/markdown/dev/apis"
       }

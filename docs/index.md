@@ -4,32 +4,27 @@
 | :-----------------------------------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
 | [![npm version](https://img.shields.io/npm/v/koishi-plugin-adapter-qq-crack)](https://www.npmjs.com/package/koishi-plugin-adapter-qq-crack) | [![npm downloads](https://img.shields.io/npm/dt/koishi-plugin-adapter-qq-crack)](https://www.npmjs.com/package/koishi-plugin-adapter-qq-crack) | [![platform](https://img.shields.io/badge/platform-Koishi-blueviolet)](https://koishi.chat/) | [![license](https://img.shields.io/github/license/koishi-shangxue-plugins/koishi-plugin-adapter-qq-crack)](https://github.com/koishi-shangxue-plugins/koishi-plugin-adapter-qq-crack/blob/main/LICENSE) |
 
-`koishi-plugin-adapter-qq-crack` 是 Koishi 的 QQ 官方机器人适配器。
+在 Koishi 中接入 QQ 官方机器人。群聊和单聊使用 `qq` 平台，频道使用 `qqguild`。适配器支持 WebSocket 和 Webhook，两种接入方式共用消息解码逻辑。
 
-基于官方 `adapter-qq` 的思路继续维护，但已经改成了更适合 Koishi 项目的插件结构，并补充了 QQ 近期开出来的一些能力。
+[快速开始](/markdown/guide/start) · [配置说明](/markdown/guide/config) · [QQ 群聊与单聊](/markdown/dev/qq) · [通用 API](/markdown/dev/apis) · [常见问题](/markdown/guide/faq)
 
-## 当前文档覆盖的内容
+## 1.0.38 更新指南
 
-- QQ 官方机器人接入方式
-- WebSocket / Webhook 两种协议
-- AccessToken 鉴权
-- 群聊、私聊、频道场景的 `channelId` 约定
-- 原生 Markdown、模板 Markdown、按钮模板 JSON 的消息发送方式
-- 纯文本自动流式开关与 `stream` 的两种写法
-- 群组基础信息、机器人群内状态、群成员禁言
-- 入群申请事件与审批、入群自动审批策略
-- 群消息接收开启/关闭事件
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 读取头像、群名片和成员角色 | [Satori 用户字段和官方资料查询](/markdown/dev/qq#profiles) |
+| 在群里提及用户，或私聊回复群消息 | [回复窗口与提及](/markdown/dev/qq#replies) |
+| 发菜单图再引用，获取引用标识 | [引用已发送的消息](/markdown/dev/qq#quotes) |
+| 在私聊中边生成边发送，附带可点击的建议 | [单聊建议和流式回复](/markdown/dev/qq#private-stream) |
+| 发送图文卡片、Markdown 图片和群语音 | [卡片与媒体](/markdown/dev/qq#media) |
+| 查询群公告和权限，监听管理员及接收范围变化 | [群公告与群状态](/markdown/dev/apis#group-state) · [群和单聊事件](/markdown/dev/apis#group-events) |
+| 排查移出成员、资料查询或回复失败 | [错误码和处理方式](/markdown/guide/faq#errors) |
 
-## 当前适配器的重点特性
+## 从旧版升级
 
-- 仅使用 QQ 官方当前推荐的 AccessToken 鉴权，不再保留旧固定 Token 模式
-- 支持 `qq:json`、`qq:markdown`、`qq:rawmarkdown`、`qq:rawmarkdown-without-keyboard`
-- 兼容 `h('markdown', ...)` 直接走 QQ 原生 Markdown
-- 支持 `private:${userId}` 私聊频道 ID 方案
-- 支持将 WebSocket 消息中的用户名写回 Koishi 数据库并回填到 `session.username`
-- 心跳僵死时会立即重连，尽量缩短断开时间
-- 支持 `bot.refreshBotGroupState()` 手动刷新机器人群内角色
-- 支持 `guild-member-request`、`group-msg-receive`、`group-msg-reject` 事件
+1. 按群读取 `state.member_role`。同一个机器人在不同群的身份可能不同，`bot.user.role` 已停止更新。
+2. 检查 `userInfoApi`。默认只使用 QQ 官方资料接口，保留第三方地址会在官方查询失败时向其发送 AppID 和用户 OpenID。
+3. 检查 [重试规则](/markdown/guide/config#retries) 和 [自动流式配置](/markdown/guide/config#stream-options)。`autoStreamText` 按会话类型选择，单聊流式专用接口可以独立调用。
 
 ## 仓库与反馈
 

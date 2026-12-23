@@ -17,8 +17,12 @@ yarn build
 - `/docs/.vitepress` - VitePress 配置
 - `/docs/markdown` - 各个文档页面
 
-## 近期文档更新
+## 对应版本
 
-- 新增群组信息、机器人群内状态、群成员禁言
-- 新增入群申请事件与审批、入群自动审批策略
-- 新增群消息接收/关闭事件说明
+当前站点说明适配器 1.0.38 的行为。修改 `docs` 分支下的 `docs/` 后，GitHub Actions 会构建 VitePress，并将产物推送到 `gh-pages`。
+
+- [在线文档](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/)
+- [升级与配置](docs/markdown/guide/config.md)
+- [用户资料、回复与媒体](docs/markdown/dev/qq.md)
+- [群管理、事件与消息模板](docs/markdown/dev/apis.md)
+- [常见问题与错误码](docs/markdown/guide/faq.md)
