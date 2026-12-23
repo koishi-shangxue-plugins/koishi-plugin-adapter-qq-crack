@@ -176,7 +176,7 @@ function extractQuotedContentFromRenderedTree(text: string)
   return content.join('\n').replace(/\s+$/, '');
 }
 
-function decodeAttachment(attachment: QQ.Attachment | NonNullable<QQ.UserMessageElement['attachments']>[number]): h | undefined
+function decodeAttachment(attachment: QQ.MessageAttachment): h | undefined
 {
   if (attachment.content_type === 'file')
   {
@@ -190,11 +190,10 @@ function decodeAttachment(attachment: QQ.Attachment | NonNullable<QQ.UserMessage
   }
   if (attachment.content_type === 'voice')
   {
-    const wavUrl = (attachment as { voice_wav_url?: string }).voice_wav_url;
-    const asr = (attachment as { asr_refer_text?: string }).asr_refer_text;
+    const { filename, size, voice_wav_url: wavUrl, asr_refer_text: asr } = attachment;
     return h.audio(attachment.url, {
-      ...(attachment.filename ? { filename: attachment.filename } : {}),
-      ...(attachment.size ? { size: attachment.size } : {}),
+      ...(filename ? { filename } : {}),
+      ...(size != null ? { size } : {}),
       ...(wavUrl ? { wavUrl } : {}),
       ...(asr ? { asr } : {}),
     });

@@ -299,19 +299,30 @@ export type Payload = DispatchPayload | {
   };
 };
 
-export interface Attachment
+/** QQ 群聊和单聊的普通消息与引用消息共用的附件字段。 */
+export interface MessageAttachment
 {
+  content?: string;
   content_type: string;
   filename: string;
-  height: number;
-  id: string;
-  size: number;
+  height?: number;
+  id?: string;
+  size?: number;
   url: string;
-  width: number;
+  width?: number;
   /** 语音附件：腾讯提供的 WAV 转换地址，可能缺失 */
   voice_wav_url?: string;
   /** 语音附件：ASR 语音识别参考文本，可能缺失 */
   asr_refer_text?: string;
+}
+
+/** 频道消息的附件保留必填的 ID、尺寸和大小。 */
+export interface Attachment extends MessageAttachment
+{
+  height: number;
+  id: string;
+  size: number;
+  width: number;
 }
 
 export interface AudioAction
@@ -1631,17 +1642,7 @@ export interface UserMessageElement
   message_type?: number;
   msg_idx?: string;
   author?: UserMessage['author'];
-  attachments?: {
-    content?: string;
-    content_type: string;
-    filename: string;
-    height?: number;
-    size?: number;
-    url: string;
-    width?: number;
-    voice_wav_url?: string;
-    asr_refer_text?: string;
-  }[];
+  attachments?: MessageAttachment[];
   ark_data?: UserMessageArkData;
   msg_elements?: UserMessageElement[];
 }
@@ -1683,7 +1684,7 @@ export interface UserMessage
   union_group_openid?: string;
   message_type?: number;
   ark_data?: UserMessageArkData;
-  attachments?: Attachment[]; // not listed in document?
+  attachments?: MessageAttachment[];
   message_scene?: {
     ext?: string[];
     source?: string;
