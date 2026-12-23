@@ -2,37 +2,32 @@
 
 [![npm](https://img.shields.io/npm/v/koishi-plugin-adapter-qq-crack?style=flat-square)](https://www.npmjs.com/package/koishi-plugin-adapter-qq-crack)
 
-适用于 Koishi 的 QQ 适配器插件，重点面向 QQ 原生消息能力和私聊场景，提供更直接的组件转发与消息兼容支持。
+在 Koishi 中接入 QQ 官方机器人，处理群聊、单聊和频道消息。适配器把 QQ 下发的用户资料、群名片和角色映射到 Satori 字段，并通过 `qq:*` 元素和 `bot.internal` 方法提供群公告、群权限、自动建议和流式回复等 QQ 专用能力。
 
----
+[在线文档](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/) · [快速开始](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/guide/start.html) · [配置说明](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/guide/config.html) · [通用 API](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/dev/apis.html) · [常见问题](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/guide/faq.html)
 
-有什么想要的功能自己来pr喵
-
----
+欢迎在 [Issues](https://github.com/koishi-shangxue-plugins/koishi-plugin-adapter-qq-crack/issues) 反馈问题，也欢迎提交 PR 喵。
 
 ## 主要特性
 
-- 仅使用 AccessToken 鉴权，不再保留旧的固定 Token 模式
-- 支持 `qq:json`、`qq:markdown`、`qq:rawmarkdown`、`qq:rawmarkdown-without-keyboard`
-- 支持 `qq:ark`、`qq:ark24`、`qq:ark23`、`qq:ark37`
-- 支持 `qq:button` 直接走 QQ 原生按钮
-- 兼容 `h('markdown', ...)` 直接发送 QQ 原生 Markdown
-- 兼容 `h('button', ...)` 直接发送 QQ 原生按钮
-- 支持 `private:${userId}` 私聊频道 ID 方案
-- 支持将 WebSocket 消息中的用户名写回 Koishi 数据库，并回填到 `session.username`
-- 心跳僵死时会立即重连，尽量缩短断开时间
-- 支持文件上传，富媒体文件类型选择 `type=4`
-- 支持私聊引用消息
+- **接入**　使用 AppID 和 AppSecret 获取 AccessToken，支持 WebSocket 与 Webhook。群聊和单聊使用 `qq`，频道使用 `qqguild`。
+- **收发消息**　支持原生 Markdown、模板、按钮、Ark、图文卡片、富媒体和引用回复。私聊频道 ID 使用 `private:${userId}`。
+- **消息元素**　可直接使用 `markdown`、`button`，也支持 `qq:json`、`qq:markdown`、`qq:rawmarkdown`、`qq:rawmarkdown-without-keyboard`、`qq:button` 和 `qq:ark` 系列。
+- **用户与群管理**　支持群资料、成员查询、禁言、移出成员、入群审批和自动审批策略。具体能力取决于应用权限与群主授权。
+- **群操作**　通过 `bot.muteGuildMember(guildId, userId, duration)` 禁言，时长单位为毫秒，传 `0` 解除。监听 `guild-member-request` 后可用 `bot.handleGuildMemberRequest(messageId, approve, comment?)` 审批入群申请。
+- **插件开发**　优先使用 `session.event` 和 Satori 标准方法。需要 QQ 专有字段时读取 `session.qq?.d`，或监听 `qq/*` 下的具体事件。
 
-## 近期新增
+## 近期新增 · 1.0.38
 
-- 群组基础信息：`bot.getGuild(guildId)`、`bot.getChannel(channelId)`、`bot.getChannelList(guildId)`
-- 机器人群内状态：`bot.refreshBotGroupState(guildId)`，手动刷新当前群缓存，不再写入全局 `bot.user.role`
-- 群成员禁言：`bot.muteGuildMember(guildId, userId, duration)`，单位为毫秒，传 `0` 解除禁言
-- 入群申请事件：`guild-member-request`，可通过 `session.bot.handleGuildMemberRequest(messageId, approve, comment?)` 同意或拒绝
-- 接收范围事件使用 `group-bot-recv-scope-change`，兼容旧事件 `group-msg-receive` 和 `group-msg-reject`
-- 新增内部 API：入群申请列表与审批、群禁言设置、入群自动审批策略与白名单管理
-- 配置意图位更新为 `GROUP_AND_C2C_EVENT`，覆盖入群申请与群消息接收相关事件
+| 场景 | 变化 |
+| --- | --- |
+| 用户资料 | 优先使用推送的头像、账号昵称和机器人标记，群名片单独保存在 `session.event.member?.nick`。新增官方用户查询与群成员分页。 |
+| 群管理 | 支持分页查询群公告，接收角色、权限、主动消息开关和接收范围变化。新增 `40104002` 提示，禁止移除机器人或操作者自身。 |
+| 消息回复 | 群聊和单聊的消息回复窗口延长至 60 分钟。支持从群内私聊回复原发送者、群内单人及全体提及，修正撤回路由和重试去重。 |
+| 私聊交互 | 新增 `qq:suggest` 自动建议和 `bot.internal.sendPrivateStream()`，支持引用流式回复。 |
+| 媒体 | 群聊可直接上传 MP3、WAV。补齐图片素材管理、分片上传参数和图文卡片校验。 |
+
+**升级提醒**　用 `const state = await bot.internal.getCachedBotGroupState(guildId)` 查询当前群身份，再读取 `state.member_role`，适配器不再写入全局 `bot.user.role`。`userInfoApi` 默认留空。`retryWhen` 现在只筛选可安全重试的服务端错误码，详见[配置说明](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/guide/config.html)。
 
 ## 图片发送与信息缓存
 
@@ -185,25 +180,13 @@ command
   .subcommand('.md [text:text]')
   .action(async ({ session }, text) => {
     if (!session) return
-
-    if (!text) {
-      /*
-[蓝字按钮](mqqapi://aio/inlinecmd?command=消息 md&enter=false&reply=false)
-[点我私聊](https://ti.qq.com/new_open_qq/index.html?appid=64&url=mqqapi%3A%2F%2Fqqrobotaio%2Fopen%3Fuin%3D2854197108)
-      */
-      await session.send(h('markdown', {
-        content: `
-https://ti.qq.com/new_open_qq/index.html?appid=64&url=mqqapi%3A%2F%2Fqqrobotaio%2Fopen%3Fuin%3D2854197108
-`,
-        stream: true,
-      }))
-    } else {
-      await session.send(h('markdown', text))
-    }
+    await session.send(h('markdown', text || '# 你好'))
   })
 ```
 
-#### Markdown 内联图片
+普通 `markdown` 读取子元素。需要通过属性指定 `content` 或 `stream` 时，使用 `qq:rawmarkdown-without-keyboard`。
+
+### Markdown 内联图片
 
 在 QQ 群聊或私聊中，可以将含 base64 数据 URI 的图片元素放进 Markdown。适配器通过 [QQ 素材管理](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/material-management.html) 上传图片，并把带宽高的素材引用插入原位置。
 
@@ -216,7 +199,7 @@ await session.send(h('markdown', [
 
 素材接口支持不超过 10 MiB 的 PNG、JPEG、GIF 和 WebP。QQ 返回素材配额已满时，适配器仅回收自己上传、且已结束发送流程的临时素材，优先回收最早的一张。每个机器人仅在内存中记录最近上传的 100 个已结束发送流程的素材 ID。重启后记录清空，配额已满且没有可回收记录时，上传返回原配额错误。QQ 会转存已发送消息中的图片。
 
-#### 发送后引用菜单
+### 发送后引用菜单
 
 ```ts
 const [menuId] = await session.send(h.image(menuBuffer, 'image/png'))
@@ -227,5 +210,7 @@ await session.send([h.quote(menuId), h.text('请引用菜单图，发送对应�
 QQ 适配器的 `bot.internal.getQuoteReference(channelId, messageId)` 可在发送后同步查询 QQ 引用标识。需要长期识别菜单的插件应立即保存返回值和普通消息 ID，用户回复时用 `session.quote?.id` 匹配两者。缓存按机器人和会话隔离，有效期 2 分钟，每个机器人最多保存 2048 条。缺少映射时返回 `undefined`。
 
 普通发送的 `send` 事件在 `session.event._data` 中提供 QQ 原始发送回执。需要审核的消息通过后，该字段为 `{ response, audit }`，分别保留初始回执和审核通过事件。
+
+### 回复失败与重试
 
 群聊和私聊的 `retryExpiredReplyAsActive` 默认关闭。启用后，携带 `msg_id` 的发送收到 QQ 错误码 `40034005` 时可主动补发一次。收到 `40054005` 时保留原序号并返回错误。对 GET 和带 `msg_id`、`msg_seq` 的请求，QQ 明确返回八位 5 开头的业务错误码时最多原样重试两次。`retryWhen` 留空时涵盖该范围，填写后只重试范围内指定的错误码。凭证错误 `40011027` 单独刷新一次。
