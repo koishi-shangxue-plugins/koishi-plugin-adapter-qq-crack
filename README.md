@@ -17,7 +17,14 @@
 - **群操作**　通过 `bot.muteGuildMember(guildId, userId, duration)` 禁言，时长单位为毫秒，传 `0` 解除。监听 `guild-member-request` 后可用 `bot.handleGuildMemberRequest(messageId, approve, comment?)` 审批入群申请。
 - **插件开发**　优先使用 `session.event` 和 Satori 标准方法。需要 QQ 专有字段时读取 `session.qq?.d`，或监听 `qq/*` 下的具体事件。
 
-## 近期新增 · 1.0.38
+## 近期新增 · 1.0.39
+
+群聊和单聊都可以从 `session.elements` 读取当前消息的附件，从 `session.quote?.elements` 读取被引用的附件。
+
+- **视频**　`video/mp4` 等 `video/*` 和旧版 `video` 均解析为 `video` 元素，地址在 `attrs.src`。
+- **语音**　`audio.attrs.src` 保留原始地址。QQ 下发时，可从 `attrs.wavUrl` 读取 WAV 地址，从 `attrs.asr` 读取识别参考文本。详见[接收语音和视频](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/dev/qq.html#incoming-media)。
+
+## 1.0.38 更新
 
 | 场景 | 变化 |
 | --- | --- |
