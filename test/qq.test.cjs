@@ -533,6 +533,20 @@ test('group and private media survive quotes and serialization without turning A
   }
 })
 
+test('C2C quotes without a video attachment keep the reference and never invent a URL', async t => {
+  const bot = setup(t)
+  const packet = message({}, {
+    group_openid: undefined, author: { user_openid: 'u' }, message_type: 103,
+    msg_elements: [{ message_type: 103, msg_idx: 'REFIDX_original' }],
+    message_scene: { ext: ['ref_msg_idx=REFIDX_original', 'msg_idx=REFIDX_current'] },
+  })
+  packet.t = 'C2C_MESSAGE_CREATE'
+  const s = await adaptSession(bot, packet)
+  assert.equal(s.quote.id, 'REFIDX_original')
+  assert.equal(s.quote.elements, undefined)
+  assert.equal(s.content, 'hello')
+})
+
 test('bare voice and other attachments keep their original semantics', async t => {
   const bot = setup(t)
   const url = 'https://example.invalid/file'
