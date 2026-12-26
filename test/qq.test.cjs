@@ -206,6 +206,64 @@ test('state invalidation precedes raw listeners, remains isolated by group', asy
   assert.equal(seen.length, 3)
 })
 
+test('group nudges emit OneBot-compatible notices and never dispatch the display text as a message', async t => {
+  const bot = setup(t)
+  // 使用实际的 Satori 事件分发，但不启动网络适配器。
+  Object.defineProperty(bot.ctx.lifecycle, 'isActive', { value: true, configurable: true })
+  const raw = [], notices = [], messages = []
+  bot.ctx.on('qq/group-message-create', data => raw.push(data))
+  bot.ctx.on('notice', s => notices.push(s))
+  bot.ctx.on('message', s => messages.push(s))
+  const from = { id: 'u', member_openid: 'u', username: 'Alice', member_nickname: 'Nick' }
+  const to = { id: 'bot-openid', member_openid: 'bot-openid', bot: true, is_you: true }
+  const packet = message(from, {
+    message_type: 104, content: 'Nick戳了戳你', nudge: { action: '戳一戳', from, to },
+  })
+  await dispatchQQEvent(bot, packet)
+  assert.deepEqual(raw, [packet.d])
+  assert.equal(notices.length, 1)
+  assert.equal(messages.length, 0)
+  const [s] = notices
+  assert.equal(s.type, 'notice')
+  assert.equal(s.subtype, 'poke')
+  assert.equal(s.userId, 'u')
+  assert.equal(s.targetId, bot.selfId)
+  assert.equal(s.channelId, 'g')
+  assert.equal(s.guildId, 'g')
+  assert.equal(s.isDirect, false)
+  assert.equal(s.event.member.nick, 'Nick')
+  assert.equal(s.event.user.name, 'Alice')
+  assert.equal(s.timestamp, Date.parse(packet.d.timestamp))
+  assert.equal(s.messageId, 'mid')
+  assert.equal(s.qq.d.nudge.to.id, 'bot-openid')
+  assert.equal(s.content, undefined)
+  assert.equal(s.elements, undefined)
+
+  await dispatchQQEvent(bot, message({}, { message_type: 104, content: '/help' }))
+  assert.equal(raw.length, 2)
+  assert.equal(notices.length, 1)
+  assert.equal(messages.length, 0)
+  await dispatchQQEvent(bot, message({}, { message_type: 0, content: 'Nick戳了戳你' }))
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].content, 'Nick戳了戳你')
+  assert.equal(notices.length, 1)
+})
+
+test('group AT nudges distinguish other bots, missing targets and the bot OpenID', async t => {
+  const bot = setup(t)
+  const packet = message({}, { message_type: 104, nudge: { to: { member_openid: 'other', bot: true } } })
+  packet.t = 'GROUP_AT_MESSAGE_CREATE'
+  const other = await adaptSession(bot, packet)
+  assert.equal(other.subtype, 'poke')
+  assert.equal(other.userId, 'u')
+  assert.equal(other.targetId, 'other')
+  assert.equal(other.elements, undefined)
+  packet.d.nudge.to = { id: bot.selfOpenid }
+  assert.equal((await adaptSession(bot, packet)).targetId, bot.selfId)
+  packet.d.nudge.to = {}
+  assert.equal(await adaptSession(bot, packet), undefined)
+})
+
 test('only buttons and menu interactions receive one automatic ACK per ID', async t => {
   const bot = setup(t)
   const ids = []
