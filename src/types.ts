@@ -1655,6 +1655,14 @@ export interface UserInfo
   allow_proactive_msg?: boolean;
 }
 
+/** 群聊 message_type = 104 的戳一戳，展示文案见外层 content。 */
+export interface GroupNudge
+{
+  action?: string;
+  from?: UserMessage['author'] & { is_you?: boolean; };
+  to?: UserMessage['author'] & { is_you?: boolean; };
+}
+
 export interface UserMessage
 {
   msg_elements?: UserMessageElement[];
@@ -1683,6 +1691,7 @@ export interface UserMessage
   group_openid?: string;
   union_group_openid?: string;
   message_type?: number;
+  nudge?: GroupNudge;
   ark_data?: UserMessageArkData;
   attachments?: MessageAttachment[];
   message_scene?: {

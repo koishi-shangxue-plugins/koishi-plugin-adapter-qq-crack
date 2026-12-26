@@ -333,7 +333,18 @@ export async function decodeGroupMessage(
   }
   message.content = message.elements.join('');
 
-  if (!payload) return message;
+  if (payload) decodeMessageContext(payload, data, groupId, userId);
+  return message;
+}
+
+function decodeMessageContext(
+  payload: Universal.MessageLike,
+  data: QQ.UserMessage,
+  groupId: string,
+  userId: string,
+  author = data.author,
+)
+{
   let date = data.timestamp;
   if (date.includes('m='))
   {
@@ -343,18 +354,18 @@ export async function decodeGroupMessage(
   payload.guild = groupId && { id: groupId };
   const user: Universal.User & { role?: string; } = {
     id: userId,
-    name: data.author.username?.trim() || undefined,
-    avatar: data.author.avatar?.trim() || undefined,
-    isBot: data.author.bot,
+    name: author.username?.trim() || undefined,
+    avatar: author.avatar?.trim() || undefined,
+    isBot: author.bot,
   };
   let member: Universal.GuildMember | undefined;
-  const nick = groupId && data.author.member_nickname?.trim();
+  const nick = groupId && author.member_nickname?.trim();
   // Satori 使用 nick，本地 SDK 的 session.author.nickname 还会读取 member.name。
   if (nick && nick !== userId) member = { nick, name: nick };
-  if (data.author.member_role)
+  if (author.member_role)
   {
-    user.role = data.author.member_role;
-    (member ??= {}).roles = [{ id: data.author.member_role }];
+    user.role = author.member_role;
+    (member ??= {}).roles = [{ id: author.member_role }];
   }
   payload.user = user;
   payload.member = member;
@@ -369,7 +380,27 @@ export async function decodeGroupMessage(
       nickname: member?.name,
     };
   }
-  return message;
+}
+
+function decodeGroupNudge(bot: QQBot, session: Session, data: QQ.UserMessage)
+{
+  const groupId = data.group_openid || data.group_id;
+  const { from, to } = data.nudge ?? {};
+  const author = from ?? data.author;
+  const userId = author?.id || author?.member_openid;
+  const target = to?.id || to?.member_openid;
+  const isSelf = to?.is_you || (target && target === bot.selfOpenid);
+  const targetId = isSelf ? session.selfId : target;
+  // 104 的展示文案含用户可控的昵称。字段不全时只透传原始事件，不回退为普通消息。
+  if (!groupId || !userId || !targetId) return;
+  session.type = 'notice';
+  session.subtype = 'poke';
+  session.targetId = targetId;
+  session.channelId = groupId;
+  session.isDirect = false;
+  session.messageId = data.id;
+  decodeMessageContext(session.event, data, groupId, userId, author);
+  return session;
 }
 
 export async function decodeMessage(
@@ -503,6 +534,9 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
       session.guildId = input.d.message.guild_id;
       session.channelId = input.d.message.channel_id;
     }
+  } else if ((input.t === 'GROUP_MESSAGE_CREATE' || input.t === 'GROUP_AT_MESSAGE_CREATE') && input.d.message_type === 104)
+  {
+    return decodeGroupNudge(bot, session, input.d);
   } else if (input.t === 'GROUP_AT_MESSAGE_CREATE')
   {
     session.type = 'message';

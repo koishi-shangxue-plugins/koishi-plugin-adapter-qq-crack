@@ -45,6 +45,8 @@ declare module '@satorijs/core' {
   {
     qq?: QQ.Payload & GroupInternal;
     qqguild?: QQ.Payload & GuildInternal;
+    /** 与 OneBot 兼容的戳一戳目标，戳机器人自身时为 selfId。 */
+    targetId?: string;
   }
 }
 
@@ -58,6 +60,7 @@ declare module '@satorijs/protocol' {
 declare module 'cordis' {
   interface Events extends QQEvents
   {
+    'notice'(session: Session): void;
     'c2c-msg-receive'(session: Session): void;
     'c2c-msg-reject'(session: Session): void;
     'group-bot-recv-scope-change'(session: Session): void;
