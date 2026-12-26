@@ -19,7 +19,7 @@
 
 ## 近期新增 · 1.0.39
 
-- **群聊戳一戳**　QQ 的 `message_type: 104` 按 OneBot 的习惯派发为 `notice`，`session.subtype` 为 `poke`。用 `session.targetId === session.selfId` 判断是否戳了当前机器人。展示文案不会触发普通消息指令。详见[监听戳一戳](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/dev/apis.html#group-poke)。
+**群聊和私聊戳一戳**　QQ 的 `message_type: 104` 按 OneBot 的习惯派发为 `notice`，`session.subtype` 为 `poke`，也兼容 `notice/poke` 监听器。展示文案不会触发普通消息指令。使用 `bot-poke` 时请关闭原生回戳（`pokeBack.enabled`），详见[监听戳一戳](https://koishi-shangxue-plugins.github.io/koishi-plugin-adapter-qq-crack/markdown/dev/apis.html#group-poke)。
 
 群聊和单聊都可以从 `session.elements` 读取当前消息的附件，从 `session.quote?.elements` 读取被引用的附件。
 
