@@ -602,6 +602,30 @@ WebSocket 和 Webhook 使用相同的事件映射。`ctx.on('qq/…', handler)` 
 | `qq/c2c-msg-receive`、`qq/c2c-msg-reject` | 分别派发 `c2c-msg-receive`、`c2c-msg-reject`，表示用户开启或关闭单聊主动消息 |
 | `qq/group-member-add`、`qq/group-member-remove` | 分别派发 `guild-member-added`、`guild-member-removed`。这两项需订阅 `GROUP_MEMBER_EVENT` |
 
+### 监听群聊戳一戳 {#group-poke}
+
+从 1.0.39 起，适配器按 OneBot 的约定派发群聊戳一戳。监听 `notice`，再检查 `session.subtype`。下面的示例只处理戳当前机器人的通知。
+
+```ts
+ctx.on('notice', session => {
+  if (session.platform !== 'qq' || session.subtype !== 'poke') return
+  if (session.targetId !== session.selfId) return
+  const { userId, guildId, timestamp } = session
+  // userId 是发起人，guildId 是群，timestamp 为毫秒时间戳。
+})
+```
+
+实测 QQ 在 `GROUP_MESSAGE_CREATE` 的 `d` 中下发 `message_type: 104` 和 `nudge`。适配器也处理 `GROUP_AT_MESSAGE_CREATE` 中的同类数据。平台未必会推送群内其他成员之间的动作。
+
+| QQ 字段 | 适配结果 |
+| --- | --- |
+| `nudge.from` | 发起人，读取 `session.userId`、`session.event.user` 和 `session.event.member?.nick` |
+| `nudge.to` | 目标，读取 `session.targetId`。当 `is_you` 为真或目标 OpenID 匹配当前机器人时，使用 `session.selfId` |
+| `group_openid`、`id` | 群 ID 同时写入 `session.guildId` 和 `session.channelId`，消息 ID 写入 `session.messageId` |
+| `nudge.action`、`content` | 动作名称和展示文案保留在原始数据中，不写入普通消息正文 |
+
+直接监听 `qq/group-message-create` 或 `qq/group-at-message-create` 的插件仍会收到原始数据。自行解析指令、统计发言或转发时，请先跳过 `data.message_type === 104`，避免把昵称或动作文案当成用户输入。适配器无法确定群、发起人或目标时，只保留原始事件。普通文字包含「戳一戳」不会变成通知。
+
 ### 互动回调
 
 订阅 `INTERACTIONS` 后，可用 `qq/interaction-create` 读取互动类型和 `data.resolved`。默认按 ID 自动回执，手动模式见 [manualAcknowledge](/markdown/guide/config#intents)。
