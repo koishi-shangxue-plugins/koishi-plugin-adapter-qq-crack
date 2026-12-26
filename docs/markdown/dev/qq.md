@@ -163,7 +163,7 @@ const transcript = audio?.attrs.asr
 const videoUrl = video?.attrs.src
 ```
 
-示例优先选引用里的同类附件。只想处理引用时，去掉两处 `?? session.elements.find(...)`，并在附件缺失时提示用户重新发送。QQ 有时只提供引用标识，没有原消息的附件。
+示例优先选引用里的同类附件。只想处理引用时，去掉两处 `?? session.elements.find(...)`。实测私聊引用视频时，QQ 有时只提供引用标识，客户端能看到缩略图，机器人却没有收到视频地址。此时仍能读取 `session.quote?.id`，需要视频文件的插件可以提示用户直接重发视频。
 
 | QQ 附件字段 | 元素属性 | 说明 |
 | --- | --- | --- |
