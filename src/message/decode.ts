@@ -382,24 +382,38 @@ function decodeMessageContext(
   }
 }
 
-function decodeGroupNudge(bot: QQBot, session: Session, data: QQ.UserMessage)
+function decodeNudge(bot: QQBot, session: Session, data: QQ.UserMessage, direct: boolean)
 {
-  const groupId = data.group_openid || data.group_id;
+  const groupId = direct ? undefined : data.group_openid || data.group_id;
   const { from, to } = data.nudge ?? {};
   const author = from ?? data.author;
-  const userId = author?.id || author?.member_openid;
-  const target = to?.id || to?.member_openid;
-  const isSelf = to?.is_you || (target && target === bot.selfOpenid);
+  const userId = author?.id || (direct ? author?.user_openid : author?.member_openid);
+  const target = to?.id || (direct ? to?.user_openid : to?.member_openid);
+  // C2C 的接收者是当前机器人，平台可能不提供 is_you。
+  const isSelf = to?.is_you || (target && (direct || target === bot.selfOpenid));
   const targetId = isSelf ? session.selfId : target;
   // 104 的展示文案含用户可控的昵称。字段不全时只透传原始事件，不回退为普通消息。
-  if (!groupId || !userId || !targetId) return;
+  if ((!direct && !groupId) || !userId || !targetId) return;
   session.type = 'notice';
   session.subtype = 'poke';
   session.targetId = targetId;
-  session.channelId = groupId;
-  session.isDirect = false;
+  session.channelId = direct ? toPrivateChannelId(userId) : groupId;
+  session.isDirect = direct;
   session.messageId = data.id;
   decodeMessageContext(session.event, data, groupId, userId, author);
+  // 一些旧插件直接从 session.onebot 读取通知。只映射本次事件，保留字符串 OpenID。
+  Object.defineProperty(session, 'onebot', {
+    value: Object.freeze({
+      post_type: 'notice',
+      notice_type: 'notify',
+      sub_type: 'poke',
+      self_id: session.selfId,
+      user_id: userId,
+      target_id: targetId,
+      ...(direct ? {} : { group_id: groupId }),
+      time: Math.floor(session.timestamp / 1000),
+    }),
+  });
   return session;
 }
 
@@ -534,9 +548,10 @@ export async function adaptSession<C extends Context = Context>(bot: QQBot<C>, i
       session.guildId = input.d.message.guild_id;
       session.channelId = input.d.message.channel_id;
     }
-  } else if ((input.t === 'GROUP_MESSAGE_CREATE' || input.t === 'GROUP_AT_MESSAGE_CREATE') && input.d.message_type === 104)
+  } else if ((input.t === 'GROUP_MESSAGE_CREATE' || input.t === 'GROUP_AT_MESSAGE_CREATE'
+    || input.t === 'C2C_MESSAGE_CREATE') && input.d.message_type === 104)
   {
-    return decodeGroupNudge(bot, session, input.d);
+    return decodeNudge(bot, session, input.d, input.t === 'C2C_MESSAGE_CREATE');
   } else if (input.t === 'GROUP_AT_MESSAGE_CREATE')
   {
     session.type = 'message';

@@ -61,6 +61,7 @@ declare module 'cordis' {
   interface Events extends QQEvents
   {
     'notice'(session: Session): void;
+    'notice/poke'(session: Session): void;
     'c2c-msg-receive'(session: Session): void;
     'c2c-msg-reject'(session: Session): void;
     'group-bot-recv-scope-change'(session: Session): void;

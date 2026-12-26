@@ -12,5 +12,9 @@ export async function dispatchQQEvent(bot: QQBot, input: DispatchPayload)
     _data: input.d,
   }));
   const session = await pending;
-  if (session) bot.dispatch(session);
+  if (!session) return;
+  bot.dispatch(session);
+  // 部分 Koishi 插件监听旧版分层事件名。复用同一个会话，避免重复派发 internal/session。
+  if (session.type === 'notice' && session.subtype === 'poke' && bot.ctx.lifecycle.isActive)
+    bot.ctx.emit(session, 'notice/poke', session);
 }
