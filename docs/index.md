@@ -12,7 +12,7 @@
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
-| 判断谁戳了机器人，避免展示文字触发指令 | [监听群聊戳一戳](/markdown/dev/apis#group-poke) |
+| 判断谁戳了机器人，避免展示文字触发指令 | [监听群聊和私聊戳一戳](/markdown/dev/apis#group-poke) |
 | 读取当前或引用消息中的语音、识别文本和视频 | [接收语音和视频](/markdown/dev/qq#incoming-media) |
 | 读取头像、群名片和成员角色 | [Satori 用户字段和官方资料查询](/markdown/dev/qq#profiles) |
 | 在群里提及用户，或私聊回复群消息 | [回复窗口与提及](/markdown/dev/qq#replies) |

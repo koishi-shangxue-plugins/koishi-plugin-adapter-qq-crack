@@ -602,29 +602,35 @@ WebSocket 和 Webhook 使用相同的事件映射。`ctx.on('qq/…', handler)` 
 | `qq/c2c-msg-receive`、`qq/c2c-msg-reject` | 分别派发 `c2c-msg-receive`、`c2c-msg-reject`，表示用户开启或关闭单聊主动消息 |
 | `qq/group-member-add`、`qq/group-member-remove` | 分别派发 `guild-member-added`、`guild-member-removed`。这两项需订阅 `GROUP_MEMBER_EVENT` |
 
-### 监听群聊戳一戳 {#group-poke}
+### 监听群聊和私聊戳一戳 {#group-poke}
 
-从 1.0.39 起，适配器按 OneBot 的约定派发群聊戳一戳。监听 `notice`，再检查 `session.subtype`。下面的示例只处理戳当前机器人的通知。
+从 1.0.39 起，适配器按 OneBot 的约定派发戳一戳通知。监听 `notice`，再检查 `session.subtype`。也可以直接监听 `notice/poke`，两种写法选一种，避免重复响应。
 
 ```ts
 ctx.on('notice', session => {
   if (session.platform !== 'qq' || session.subtype !== 'poke') return
   if (session.targetId !== session.selfId) return
-  const { userId, guildId, timestamp } = session
-  // userId 是发起人，guildId 是群，timestamp 为毫秒时间戳。
+  // session.userId 是发起人。可按用户设置冷却时间，避免连续回复。
+  if (session.isDirect) return session.send('收到你的戳一戳啦')
 })
 ```
 
-实测 QQ 在 `GROUP_MESSAGE_CREATE` 的 `d` 中下发 `message_type: 104` 和 `nudge`。适配器也处理 `GROUP_AT_MESSAGE_CREATE` 中的同类数据。平台未必会推送群内其他成员之间的动作。
+QQ 在[群聊](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html)和[单聊](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html)推送的 `d` 中下发 `message_type: 104` 和 `nudge`。适配器处理 `GROUP_MESSAGE_CREATE`、`GROUP_AT_MESSAGE_CREATE` 和 `C2C_MESSAGE_CREATE`。平台未必会推送群内其他成员之间的动作。
 
 | QQ 字段 | 适配结果 |
 | --- | --- |
 | `nudge.from` | 发起人，读取 `session.userId`、`session.event.user` 和 `session.event.member?.nick` |
-| `nudge.to` | 目标，读取 `session.targetId`。当 `is_you` 为真或目标 OpenID 匹配当前机器人时，使用 `session.selfId` |
-| `group_openid`、`id` | 群 ID 同时写入 `session.guildId` 和 `session.channelId`，消息 ID 写入 `session.messageId` |
+| `nudge.to` | 目标，读取 `session.targetId`。私聊收件人、群聊中标有 `is_you` 或 OpenID 匹配当前机器人的目标均映射为 `session.selfId` |
+| `group_openid`、`id` | 群 ID 同时写入 `session.guildId` 和 `session.channelId`。私聊只有 `private:` 开头的频道 ID。消息 ID 写入 `session.messageId` |
 | `nudge.action`、`content` | 动作名称和展示文案保留在原始数据中，不写入普通消息正文 |
 
-直接监听 `qq/group-message-create` 或 `qq/group-at-message-create` 的插件仍会收到原始数据。自行解析指令、统计发言或转发时，请先跳过 `data.message_type === 104`，避免把昵称或动作文案当成用户输入。适配器无法确定群、发起人或目标时，只保留原始事件。普通文字包含「戳一戳」不会变成通知。
+直接监听 `qq/group-message-create`、`qq/group-at-message-create` 或 `qq/c2c-message-create` 的插件仍会收到原始数据。自行解析指令、统计发言或转发时，请先跳过 `data.message_type === 104`，避免把昵称或动作文案当成用户输入。通知缺少必要的身份字段时，只保留原始事件。普通文字包含「戳一戳」不会变成通知。
+
+#### 对接现有插件
+
+仅戳一戳会话提供只读的 `session.onebot` 通知字段，包括 `user_id`、`target_id`、`self_id` 和群聊的 `group_id`。这些 ID 均为字符串，请勿转成数字。会话平台仍为 `qq`，使用 `ctx.platform('onebot')` 的插件需要自行放行 `qq`。
+
+使用 [bot-poke](https://github.com/Star-Hikari/bot-poke/blob/master/src/index.ts#L113) 时，请关闭「戳回去」并保留至少一种普通回复。QQ 官方的[群聊发送](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html)和[私聊发送](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages.post.html)接口目前均未列出原生戳一戳。适配器不提供 NapCat 的 `send_poke`、`group_poke` 或 `friend_poke`。
 
 ### 互动回调
 
