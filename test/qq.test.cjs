@@ -210,9 +210,10 @@ test('group nudges emit OneBot-compatible notices and never dispatch the display
   const bot = setup(t)
   // 使用实际的 Satori 事件分发，但不启动网络适配器。
   Object.defineProperty(bot.ctx.lifecycle, 'isActive', { value: true, configurable: true })
-  const raw = [], notices = [], messages = []
+  const raw = [], notices = [], messages = [], pokes = []
   bot.ctx.on('qq/group-message-create', data => raw.push(data))
   bot.ctx.on('notice', s => notices.push(s))
+  bot.ctx.on('notice/poke', s => pokes.push(s))
   bot.ctx.on('message', s => messages.push(s))
   const from = { id: 'u', member_openid: 'u', username: 'Alice', member_nickname: 'Nick' }
   const to = { id: 'bot-openid', member_openid: 'bot-openid', bot: true, is_you: true }
@@ -224,6 +225,12 @@ test('group nudges emit OneBot-compatible notices and never dispatch the display
   assert.equal(notices.length, 1)
   assert.equal(messages.length, 0)
   const [s] = notices
+  assert.deepEqual(pokes.map(p => p.sn), [s.sn])
+  assert.deepEqual(s.onebot, {
+    post_type: 'notice', notice_type: 'notify', sub_type: 'poke',
+    self_id: bot.selfId, user_id: 'u', target_id: bot.selfId, group_id: 'g',
+    time: Math.floor(s.timestamp / 1000),
+  })
   assert.equal(s.type, 'notice')
   assert.equal(s.subtype, 'poke')
   assert.equal(s.userId, 'u')
@@ -246,7 +253,39 @@ test('group nudges emit OneBot-compatible notices and never dispatch the display
   await dispatchQQEvent(bot, message({}, { message_type: 0, content: 'Nick戳了戳你' }))
   assert.equal(messages.length, 1)
   assert.equal(messages[0].content, 'Nick戳了戳你')
+  assert.equal(messages[0].onebot, undefined)
+  assert.equal(pokes.length, 1)
   assert.equal(notices.length, 1)
+})
+
+test('C2C nudges preserve QQ IDs and support notice listeners without a group or is_you flag', async t => {
+  const bot = setup(t)
+  Object.defineProperty(bot.ctx.lifecycle, 'isActive', { value: true, configurable: true })
+  const calls = [], sessions = []
+  bot.ctx.on('internal/session', s => sessions.push(s.type))
+  bot.ctx.on('notice', s => {
+    if (s.subtype === 'poke' && String(s.onebot?.target_id) === s.selfId) calls.push(s)
+  })
+  const from = { user_openid: '1ABC', username: 'Alice' }
+  const packet = message({}, {
+    group_openid: undefined, author: from, message_type: 104,
+    nudge: { from, to: { user_openid: 'bot-openid' }, action: '戳一戳' },
+  })
+  packet.t = 'C2C_MESSAGE_CREATE'
+  await dispatchQQEvent(bot, packet)
+  assert.deepEqual(sessions, ['internal', 'notice'])
+  assert.equal(calls.length, 1)
+  const [s] = calls
+  assert.equal(s.platform, 'qq')
+  assert.equal(s.userId, '1ABC')
+  assert.equal(s.onebot.user_id, '1ABC')
+  assert.equal(s.onebot.group_id, undefined)
+  assert.equal(s.guildId, undefined)
+  assert.equal(s.isDirect, true)
+  assert.equal(s.channelId, 'private:1ABC')
+  assert.equal(s.qq.d.nudge.to.user_openid, 'bot-openid')
+  assert.equal(s.content, undefined)
+  assert.equal(replyFields(s, s.channelId).msg_id, 'mid')
 })
 
 test('group AT nudges distinguish other bots, missing targets and the bot OpenID', async t => {
